@@ -1,0 +1,31 @@
+# Propiedades magnéticas de los materiales para los controles físicos de Interactive_Moss.
+# Archivo escrito a mano (no lo genera "moss_engine listar"); se puede ampliar o corregir.
+#
+# Formato:  material=spin;temperatura_de_orden;campo_hiperfino_0K;tipo
+#   spin                   espín S del ion magnético (0 = sin orden magnético)
+#   temperatura_de_orden   de Curie o de Néel (K)
+#   campo_hiperfino_0K     módulo del campo hiperfino de saturación a 0 K (T)
+#   tipo                   F = ferro/ferrimagnético, AF = antiferromagnético
+# Los materiales que no aparecen se tratan como no magnéticos (spin 0).
+# Valores aproximados de la literatura; un único sitio por material.
+
+# Hierro metálico (α-Fe): 33.0 T a temperatura ambiente
+Fe=1;1043;33.9;F
+Fe_enriched=1;1043;33.9;F
+# Hematita (α-Fe2O3), Fe3+ S=5/2: 51.7 T a temperatura ambiente
+Fe2O3=5/2;956;54.2;AF
+Fe2O3_enriched=5/2;956;54.2;AF
+hematite=5/2;956;54.2;AF
+hematite_enriched=5/2;956;54.2;AF
+# Magnetita (Fe3O4), sitio A (Fe3+): 49 T a temperatura ambiente
+Fe3O4=5/2;858;50.6;F
+Fe3O4_enriched=5/2;858;50.6;F
+magnetite=5/2;858;50.6;F
+magnetite_enriched=5/2;858;50.6;F
+# Permalloy (Ni80Fe20), campo en los átomos de Fe
+Py=1;843;30.0;F
+Py_enriched=1;843;30.0;F
+permalloy=1;843;30.0;F
+permalloy_enriched=1;843;30.0;F
+# Níquel metálico (61Ni)
+Ni=1/2;627;7.5;F

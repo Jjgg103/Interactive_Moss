@@ -17,6 +17,15 @@ public class HyperfineParameter {
     private JSlider sliderLambMoessbauer;
     private JCheckBox checkIsotropic;
 
+    // Modo de controles: los de Nexus en bruto (campo magnético y Lamb-Mössbauer)
+    // o los físicos (temperatura, cristal y campo externo)
+    private final ControlesFisicos fisicos = new ControlesFisicos();
+    private boolean modoFisico = false;
+    private JPanel zonaModo;
+    private JPanel panelNexus;
+    private JPanel panelFisico;
+    private JButton btnModo;
+
     public JPanel crearPanelHyperfine() {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
@@ -27,12 +36,31 @@ public class HyperfineParameter {
         btnSetHF.setAlignmentX(Component.CENTER_ALIGNMENT);
         btnSetHF.addActionListener(e -> mostrarDialogoSetHF(panel));
         
+        btnModo = new JButton("Controles físicos");
+        btnModo.setToolTipText("Cambia entre los parámetros de Nexus en bruto y los controles físicos (temperatura, cristal, campo externo)");
+        btnModo.addActionListener(e -> cambiarModo());
+
         JPanel panelBoton = new JPanel(new FlowLayout(FlowLayout.CENTER));
         panelBoton.add(btnSetHF);
+        panelBoton.add(btnModo);
         panel.add(panelBoton);
 
+        // Zona que cambia según el modo; el resto de sliders es común a los dos
+        panelNexus = new JPanel();
+        panelNexus.setLayout(new BoxLayout(panelNexus, BoxLayout.Y_AXIS));
+
         // Campo magnético (T) - Enteros de 0 a 60 T
-        sliderMagneticField = crearFilaSlider("Campo magnético", 0, 55, 10, 1, "T", panel);
+        sliderMagneticField = crearFilaSlider("Campo magnético", 0, 55, 10, 1, "T", panelNexus);
+
+        // Lamb-Mössbauer - De 0.00 a 1.00
+        sliderLambMoessbauer = crearFilaSlider("Lamb-Mössbauer", 0, 100, 75, 100, "", panelNexus);
+
+        panelFisico = fisicos.crearPanel();
+        fisicos.setAlCambiar(this::actualizarIsotropico);
+
+        zonaModo = new JPanel(new BorderLayout());
+        zonaModo.add(panelNexus, BorderLayout.CENTER);
+        panel.add(zonaModo);
         
         // Isomer shift (mm/s) - De -1.00 a 2.00 mm/s (Divisor 100 -> Pasos de 0.01)
         sliderIsomerShift = crearFilaSlider("Isomer shift", -100, 200, 0, 100, "mm/s", panel);
@@ -51,9 +79,6 @@ public class HyperfineParameter {
         
         // Broadening (mm/s) - De 0.10 a 1.00 mm/s (Divisor 100 -> Pasos de 0.01)
         sliderBroadening = crearFilaSlider("Broadening", 100, 500, 100, 100, "mm/s", panel);
-        
-        // Lamb-Mössbauer - De 0.00 a 1.00
-        sliderLambMoessbauer = crearFilaSlider("Lamb-Mössbauer", 0, 100, 75, 100, "", panel);
 
         checkIsotropic = new JCheckBox("Isotrópico", true);
         
@@ -92,6 +117,29 @@ public class HyperfineParameter {
         parent.add(fila);
         return slider;
     }
+
+    // Muestra los controles del otro modo; el panel cambia de alto y la ventana se reajusta
+    private void cambiarModo() {
+        modoFisico = !modoFisico;
+        zonaModo.removeAll();
+        zonaModo.add(modoFisico ? panelFisico : panelNexus, BorderLayout.CENTER);
+        btnModo.setText(modoFisico ? "Controles de Nexus" : "Controles físicos");
+        actualizarIsotropico();
+        zonaModo.revalidate();
+        zonaModo.repaint();
+    }
+
+    // Con un campo externo que orienta la muestra, el sitio deja de ser isotrópico
+    private void actualizarIsotropico() {
+        if (checkIsotropic == null) return;
+        boolean forzado = modoFisico && fisicos.isOrientado();
+        checkIsotropic.setEnabled(!forzado);
+        checkIsotropic.setToolTipText(forzado ? "El campo externo orienta la muestra: no isotrópico" : null);
+    }
+
+    // Material e isótopo elegidos: los controles físicos los necesitan para sus cálculos
+    public void setMaterial(String material) { fisicos.setMaterial(material); }
+    public void setIsotopo(String isotopo) { fisicos.setIsotopo(isotopo); }
 
     private void mostrarDialogoSetHF(JPanel parent) {
         // Usamos un GridLayout para que quede como un formulario ordenado (filas x 2 columnas)
@@ -148,9 +196,23 @@ public class HyperfineParameter {
     }
     
     // --- Getters actualizados para dividir por 100.0 ---
-    public double getMagneticField() { return sliderMagneticField.getValue(); }
-    public boolean getIsotropic() { return checkIsotropic.isSelected(); }
-    public double getIsomerShift() { return sliderIsomerShift.getValue() / 100.0; }
+    // En modo físico, campo, Lamb-Mössbauer, isotropía y ángulo salen de ControlesFisicos
+    public double getMagneticField() {
+        return modoFisico ? fisicos.getCampoEfectivo() : sliderMagneticField.getValue();
+    }
+    public boolean getIsotropic() {
+        return modoFisico && fisicos.isOrientado() ? false : checkIsotropic.isSelected();
+    }
+    // Ángulo del campo respecto al haz (grados); en modo Nexus se mantiene el de siempre (0°)
+    public double getMagneticTheta() {
+        return modoFisico && fisicos.isOrientado() ? fisicos.getCampoTheta() : 0.0;
+    }
+    // En modo físico se suma el desplazamiento Doppler de segundo orden respecto a 300 K
+    public double getIsomerShift() {
+        double is = sliderIsomerShift.getValue() / 100.0;
+        double sod = modoFisico ? fisicos.getCorreccionIsomerShift() : Double.NaN;
+        return Double.isNaN(sod) ? is : is + sod;
+    }
     public double getQuadrupole() { return sliderQuadrupole.getValue() / 100.0; }
     // Ángulos en grados (los sliders usan divisor 10)
     public double getQuadrupoleAlpha() { return sliderQuadrupoleAlpha.getValue() / 10.0; }
@@ -158,5 +220,9 @@ public class HyperfineParameter {
     public double getQuadrupoleGamma() { return sliderQuadrupoleGamma.getValue() / 10.0; }
     public double getQuadrupoleAsymmetry() { return sliderQuadrupoleAsymmetry.getValue() / 100.0; }
     public double getBroadening() { return sliderBroadening.getValue() / 100.0; }
-    public double getLambMoessbauer() { return sliderLambMoessbauer.getValue() / 100.0; }
+    // En modo físico, Debye; sin datos del isótopo se usa el slider
+    public double getLambMoessbauer() {
+        double f = modoFisico ? fisicos.getLambMoessbauer() : Double.NaN;
+        return Double.isNaN(f) ? sliderLambMoessbauer.getValue() / 100.0 : f;
+    }
 }

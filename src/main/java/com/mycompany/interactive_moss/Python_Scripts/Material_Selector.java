@@ -10,6 +10,8 @@ import java.awt.event.ActionListener;
 import javax.swing.JComboBox;
 import javax.swing.JPanel;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 import java.util.HashMap;
 import java.util.Map;
 import javax.swing.JLabel;
@@ -17,6 +19,7 @@ import javax.swing.JLabel;
 public class Material_Selector {
     private JComboBox<String> comboBox;
     private String materialSeleccionado;
+    private final List<Consumer<String>> oyentes = new ArrayList<>();
     private Map<String, String> isotopos;
 
     public JPanel crearPanelMaterial() {
@@ -45,6 +48,7 @@ public class Material_Selector {
             @Override
             public void actionPerformed(ActionEvent e) {
                 materialSeleccionado = (String) comboBox.getSelectedItem();
+                for (Consumer<String> oyente : oyentes) oyente.accept(materialSeleccionado);
                 System.out.println("Material seleccionado: " + materialSeleccionado);
             }
         });
@@ -57,6 +61,12 @@ public class Material_Selector {
         panel.add(new JLabel("Material:"));
         panel.add(comboBox);
         return panel;
+    }
+
+    // Avisa de cada cambio de selección; se llama también ahora con la selección actual
+    public void alCambiar(Consumer<String> oyente) {
+        oyentes.add(oyente);
+        oyente.accept(materialSeleccionado);
     }
 
     public String getMaterialSeleccionado() {

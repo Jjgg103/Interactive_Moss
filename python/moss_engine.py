@@ -6,7 +6,8 @@
 # Subcomandos:
 #   espectro     Calcula un espectro con los parámetros dados y lo guarda en un .txt
 #   interactivo  Abre la ventana interactiva (sliders + ajuste)
-#   listar       Escribe Materiales.txt, Isotopos.txt y MaterialIsotopo.txt con lo que ofrece Nexus
+#   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt
+#                y DebyeMateriales.txt con lo que ofrece Nexus
 #
 # Los archivos que se generan (espectro, log, fit_id_*.txt de Nexus) se escriben
 # en el directorio de trabajo, que Java fija en una carpeta del usuario.
@@ -31,6 +32,7 @@ def comando_espectro(args):
 
     site = nx.Hyperfine(
         magnetic_field = args.campo_magnetico,
+        magnetic_theta = args.campo_theta,   # grados respecto al haz
         isotropic = args.isotropico,
         isomer = args.isomer_shift,          # Nota: usa 'isomer', no 'isomer_shift'
         quadrupole = args.cuadrupolo,
@@ -102,6 +104,33 @@ def comando_listar(args):
             if isotopo is not None:
                 f.write(f"{nombre}={isotopo}\n")
 
+    # Datos para los controles físicos de la interfaz Java (temperatura en lugar de Lamb-Mössbauer)
+    from nexus import theory
+    from scipy.optimize import brentq
+
+    # Energía de la transición (eV) y masa (u) de cada isótopo: una línea "isótopo=energía;masa"
+    with open(os.path.join(args.carpeta, "DatosIsotopos.txt"), "w", encoding="utf-8") as f:
+        for nombre in dir(nx.lib.moessbauer):
+            isotopo = getattr(nx.lib.moessbauer, nombre)
+            if getattr(isotopo, "isotope", "none") != "none":
+                f.write(f"{nombre}={isotopo.energy!r};{isotopo.mass!r}\n")
+
+    # Temperatura de Debye de cada material: la que, en el modelo de Debye a 300 K, da el factor
+    # de Lamb-Mössbauer que trae Nexus (que es el de temperatura ambiente). Así los dos modos
+    # de la interfaz coinciden a 300 K. Una línea "material=θ_D" (K); sin f en Nexus no hay línea.
+    with open(os.path.join(args.carpeta, "DebyeMateriales.txt"), "w", encoding="utf-8") as f:
+        for nombre in dir(nx.lib.material):
+            material = getattr(nx.lib.material, nombre)
+            if not isinstance(material, nx.Material):
+                continue
+            isotopo = nombres.get(getattr(material.isotope, "isotope", None))
+            f_lm = material.lamb_moessbauer.value
+            if isotopo is None or not 0.0 < f_lm < 1.0:
+                continue
+            iso = getattr(nx.lib.moessbauer, isotopo)
+            theta = brentq(lambda t: theory.LambMoessbauerDebye(300.0, t, iso.energy, iso.mass) - f_lm, 5.0, 5000.0)
+            f.write(f"{nombre}={theta:.1f}\n")
+
 
 def main():
     parser = argparse.ArgumentParser(prog="moss_engine")
@@ -111,6 +140,7 @@ def main():
     p.add_argument("--material", required=True)
     p.add_argument("--isotopo", required=True)
     p.add_argument("--campo-magnetico", type=float, default=0.0)
+    p.add_argument("--campo-theta", type=float, default=0.0)
     p.add_argument("--isotropico", action="store_true")
     p.add_argument("--isomer-shift", type=float, default=0.0)
     p.add_argument("--cuadrupolo", type=float, default=0.0)
@@ -134,7 +164,7 @@ def main():
     p.add_argument("--velocidad-max", type=float, default=10.0)
     p.set_defaults(func=comando_interactivo)
 
-    p = sub.add_parser("listar", help="Generar Materiales.txt, Isotopos.txt y MaterialIsotopo.txt")
+    p = sub.add_parser("listar", help="Generar los archivos de datos que lee la interfaz Java")
     p.add_argument("--carpeta", default=".")
     p.set_defaults(func=comando_listar)
 

@@ -83,6 +83,8 @@ if (-not (Test-Path (Join-Path $Venv ".listo"))) {
 
 # Las listas de materiales e isótopos dependen de la versión de Nexus empaquetada
 & $VenvPy python\moss_engine.py listar --carpeta "$Entrada\python"; Comprobar "generar listas"
+# La tabla magnética se escribe a mano: no la genera "listar"
+Copy-Item python\MagnetismoMateriales.txt "$Entrada\python\"
 
 & $VenvPy -m PyInstaller --noconfirm --clean --onedir `
     --name moss_engine `

@@ -31,6 +31,9 @@ public class Interactive_Moss {
         JPanel panelMaterial = selectorMaterial.crearPanelMaterial();
         JPanel panelIsotopo = selectorIsotopo.crearPanelIsotopo();
         JPanel panelHyperfino = parameterH.crearPanelHyperfine();
+        // Los controles físicos dependen del material (cristal, magnetismo) y del isótopo (energía, masa)
+        selectorMaterial.alCambiar(parameterH::setMaterial);
+        selectorIsotopo.alCambiar(parameterH::setIsotopo);
 
         // El espectro se escribe en la carpeta del usuario: la de instalación es de solo lectura
         String rutaEspectro = Configuracion.archivoTrabajo("Spectrum.txt").toString();
@@ -51,6 +54,7 @@ public class Interactive_Moss {
             mdSpy.setMaterial(material);
             mdSpy.setIsotopo(isotopo);
             mdSpy.setMagneticField(parameterH.getMagneticField());
+            mdSpy.setMagneticTheta(parameterH.getMagneticTheta());
             mdSpy.setIsotropic(parameterH.getIsotropic());
             mdSpy.setIsomerShift(parameterH.getIsomerShift());
             mdSpy.setQuadrupole(parameterH.getQuadrupole());

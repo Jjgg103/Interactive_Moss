@@ -7,6 +7,7 @@ public class ModificarScript_Py {
     private String material;
     private String isotopo;
     private double magneticField;
+    private double magneticTheta;
     private boolean isotropic;
     private double isomerShift;
     private double quadrupole;
@@ -25,6 +26,7 @@ public class ModificarScript_Py {
 
     // Setters para hiperfinos
     public void setMagneticField(double value) { this.magneticField = value; }
+    public void setMagneticTheta(double value) { this.magneticTheta = value; }
     public void setIsotropic(boolean value) { this.isotropic = value; }
     public void setIsomerShift(double value) { this.isomerShift = value; }
     public void setQuadrupole(double value) { this.quadrupole = value; }
@@ -47,6 +49,7 @@ public class ModificarScript_Py {
                 "--material", material,
                 "--isotopo", isotopo,
                 "--campo-magnetico", Double.toString(magneticField),
+                "--campo-theta", Double.toString(magneticTheta),
                 "--isomer-shift", Double.toString(isomerShift),
                 "--cuadrupolo", Double.toString(quadrupole),
                 "--cuadrupolo-alpha", Double.toString(quadrupoleAlpha),

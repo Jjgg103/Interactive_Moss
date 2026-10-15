@@ -9,11 +9,14 @@ import java.awt.event.ActionListener;
 import javax.swing.JComboBox;
 import javax.swing.JPanel;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 import javax.swing.JLabel;
 
 public class Isotope_Selector {
     private JComboBox<String> comboBox;
     private String isotopoSeleccionado;
+    private final List<Consumer<String>> oyentes = new ArrayList<>();
 
     public JPanel crearPanelIsotopo() {
         JPanel panel = new JPanel();
@@ -43,6 +46,7 @@ public class Isotope_Selector {
             @Override
             public void actionPerformed(ActionEvent e) {
                 isotopoSeleccionado = (String) comboBox.getSelectedItem();
+                for (Consumer<String> oyente : oyentes) oyente.accept(isotopoSeleccionado);
                 System.out.println("Isotopo seleccionado: " + isotopoSeleccionado);
             }
         });
@@ -55,6 +59,12 @@ public class Isotope_Selector {
         panel.add(new JLabel("Isotopo:"));
         panel.add(comboBox);
         return panel;
+    }
+
+    // Avisa de cada cambio de selección; se llama también ahora con la selección actual
+    public void alCambiar(Consumer<String> oyente) {
+        oyentes.add(oyente);
+        oyente.accept(isotopoSeleccionado);
     }
 
     public String getIsotopoSeleccionado() {
