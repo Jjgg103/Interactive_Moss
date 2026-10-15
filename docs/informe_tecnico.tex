@@ -1,23 +1,27 @@
 % Informe técnico de Interactive_Moss
-% Compilar con LuaLaTeX (usa fontspec y polyglossia):
-%   lualatex informe_tecnico.tex   (dos veces, para el índice)
+% Compilar con pdfLaTeX:
+%   pdflatex informe_tecnico.tex   (dos veces, para el índice y las referencias)
 \documentclass[11pt,a4paper]{article}
 
-\usepackage{fontspec}
-\usepackage{polyglossia}
-\setmainlanguage{spanish}
-\setmainfont{DejaVu Serif}
-\setsansfont{DejaVu Sans}
-\setmonofont{DejaVu Sans Mono}[Scale=0.85]
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+% Español a partir del archivo de idioma de babel (no requiere babel-spanish).
+% Usa los patrones de guionado del español si están instalados (texlive-lang-spanish);
+% si no, no parte palabras, en lugar de partirlas con las reglas del inglés.
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
 
 \usepackage[margin=2.5cm]{geometry}
 \usepackage{booktabs}
+\usepackage{float}
 \usepackage{tabularx}
 \usepackage{enumitem}
 \usepackage{xcolor}
 \usepackage{amsmath}
 \usepackage{microtype}
 \usepackage[hyphens]{url}
+\usepackage{cite}   % citas numéricas ordenadas y comprimidas
 \usepackage[hidelinks]{hyperref}
 
 \setlist{itemsep=2pt,topsep=4pt}
@@ -25,11 +29,14 @@
 % Nombres de archivo en monoespaciado que pueden partirse en / _ . -
 \newcommand{\archivo}[1]{\texttt{\hyphenchar\font=`\-\relax #1}}
 \newcommand{\commit}[1]{\texttt{\textcolor{teal}{#1}}}
+\newcommand{\kB}{k_\mathrm{B}}
+\newcommand{\ER}{E_\mathrm{R}}
+\newcommand{\thD}{\theta_\mathrm{D}}
 
 \title{\textbf{Interactive\_Moss}\\[4pt]
-  \large Informe técnico: estado del código y mejoras realizadas}
+  \large Informe técnico: fundamentos físicos, estado del código, mejoras y rendimiento}
 \author{Proyecto Interactive\_Moss}
-\date{14 de octubre de 2026}
+\date{}
 
 \begin{document}
 \maketitle
@@ -37,11 +44,14 @@
 \begin{abstract}
 \noindent Interactive\_Moss es un simulador de espectroscopía Mössbauer formado por
 una interfaz gráfica en Java Swing y un motor de cálculo en Python que usa la
-biblioteca Nexus (núcleo en C++). Este informe resume el estado del código, los
-problemas encontrados en la revisión del 14 de octubre de 2026 y las mejoras
-introducidas, con su verificación. El trabajo previo, hasta el 13 de octubre,
-se describe a partir del estado del código y de las fechas de los archivos,
-porque el proyecto no tenía control de versiones hasta el 14 de octubre.
+biblioteca Nexus (núcleo en C++). Este informe explica la física en la que se
+basan los controles físicos del programa (temperatura, vibraciones del cristal
+según el modelo de Debye, orden magnético y campo externo), resume el estado del
+código, los problemas encontrados en la revisión y las mejoras introducidas con
+su verificación, y mide el rendimiento del programa: cuánto tarda cada acción,
+qué parte del tiempo se va en cada etapa y cuánta memoria usa. El trabajo previo
+a la revisión se describe a partir del estado del código, porque el proyecto no
+tenía control de versiones hasta entonces.
 \end{abstract}
 
 \tableofcontents
@@ -62,14 +72,14 @@ Lamb-Mössbauer). Tiene tres componentes:
   \item[Motor Python (\archivo{moss\_engine.py}).] Programa de línea de comandos
     con tres subcomandos: \texttt{espectro}, \texttt{interactivo} y
     \texttt{listar}. Java lo lanza como proceso externo.
-  \item[Nexus.] Biblioteca de física nuclear resonante: un núcleo en C++
-    expuesto a Python mediante SWIG. Calcula los espectros y los ajustes.
+  \item[Nexus.] Biblioteca de física nuclear resonante desarrollada en DESY~\cite{nexus}:
+    un núcleo en C++ expuesto a Python mediante SWIG~\cite{swig}. Calcula los espectros y los ajustes.
 \end{description}
 
 La versión empaquetada (scripts de \archivo{empaquetado/}) incluye Java, Python y
 Nexus, de modo que el usuario final no necesita instalar nada.
 
-\begin{table}[h]
+\begin{table}[H]
 \centering
 \begin{tabular}{@{}ll@{}}
 \toprule
@@ -82,14 +92,317 @@ Interfaz interactiva & Tkinter + Matplotlib \\
 Empaquetado & PyInstaller + jpackage \\
 \bottomrule
 \end{tabular}
-\caption{Tecnologías principales.}
+\caption{Tecnologías principales. El motor usa además NumPy~\cite{numpy},
+SciPy~\cite{scipy} y Matplotlib~\cite{matplotlib}; el empaquetado, PyInstaller~\cite{pyinstaller}.}
 \end{table}
 
 %======================================================================
-\section{Estado previo (hasta el 13 de octubre de 2026)}
+\section{Fundamentos físicos}
+\label{sec:fisica}
 
-Antes de la revisión del 14 de octubre, el proyecto ya tenía estas
-características (según el código y las fechas de los archivos):
+Esta sección explica, sin dar por supuesto conocimientos previos de física del
+estado sólido, qué calcula el programa y de dónde salen las fórmulas de los
+\emph{controles físicos}. Los ejemplos numéricos son para el hierro
+(isótopo $^{57}$Fe) y se han calculado con las mismas fórmulas que usa el programa.
+Para una exposición completa de la espectroscopía Mössbauer pueden consultarse los
+textos de Greenwood y Gibb~\cite{greenwood} y de Gütlich, Bill y
+Trautwein~\cite{gutlich}.
+
+\subsection{El efecto Mössbauer en pocas palabras}
+
+Algunos núcleos atómicos, como el $^{57}$Fe, pueden absorber y emitir rayos gamma
+de una energía muy precisa: $E_\gamma = 14.4$\,keV en el caso del hierro. La
+\emph{anchura} de esa línea es extraordinariamente pequeña,
+$\Gamma \approx 4.7\times10^{-9}$\,eV~\cite{gutlich}, es decir, una parte en $3\times10^{12}$ de
+la energía. Por eso la absorción resonante (un núcleo absorbe el gamma que emitió
+otro núcleo igual) es una sonda finísima: cualquier perturbación del entorno del
+núcleo, por pequeña que sea, desplaza o desdobla la línea.
+
+\paragraph{El problema del retroceso.} Cuando un núcleo libre emite un fotón,
+retrocede como un cañón al disparar, y esa energía de retroceso se le resta al fotón:
+\begin{equation}
+  \ER = \frac{E_\gamma^2}{2Mc^2},
+  \label{eq:retroceso}
+\end{equation}
+donde $M$ es la masa del núcleo y $c$ la velocidad de la luz. Para el $^{57}$Fe,
+$\ER = 1.96$\,meV, unas $4\times10^{5}$ veces mayor que la anchura $\Gamma$.
+Con retroceso, el fotón emitido llega «corto» de energía y el absorbente no lo
+reconoce: no hay resonancia.
+
+\paragraph{La solución de Mössbauer.} Rudolf Mössbauer descubrió en 1958 que la
+absorción resonante sí es posible en sólidos~\cite{mossbauer}. Si el núcleo está dentro de un cristal, los
+átomos están unidos entre sí como por muelles. A veces el retroceso no lo absorbe
+un único átomo sino el cristal entero, cuya masa es tan grande que la energía de
+retroceso es prácticamente cero. La probabilidad de que ocurra esto es el
+\textbf{factor de Lamb-Mössbauer} $f$ (entre 0 y 1); lleva también el nombre de
+Lamb porque la misma expresión había aparecido antes en su teoría de la captura de
+neutrones por átomos de un cristal~\cite{lamb}. Solo esa fracción de los
+fotones contribuye a la absorción resonante: con $f$ grande las líneas del
+espectro son profundas; con $f$ pequeño se aplanan.
+
+\paragraph{Cómo se barre la energía.} Para recorrer la línea de absorción se mueve la
+fuente con una velocidad $v$, lo que cambia la energía del fotón por efecto Doppler en
+$\Delta E = E_\gamma\,v/c$. Para el $^{57}$Fe, 1\,mm/s equivale a
+$4.8\times10^{-8}$\,eV, unas diez anchuras naturales. Por eso el eje X de los
+espectros está en mm/s: el \emph{espectro Mössbauer} es la transmisión de rayos
+gamma a través de la muestra en función de la velocidad de la fuente.
+
+\subsection{Parámetros hiperfinos}
+
+Los electrones y los campos que rodean al núcleo modifican ligeramente sus niveles
+de energía. El programa usa los tres efectos clásicos:
+
+\begin{itemize}
+  \item \textbf{Isomer shift} (desplazamiento isomérico, en mm/s): desplaza todo el
+    espectro. Depende de la densidad de electrones en el núcleo y, por tanto, del
+    estado químico del átomo (por ejemplo, Fe$^{2+}$ frente a Fe$^{3+}$).
+  \item \textbf{Desdoblamiento cuadrupolar} (en mm/s): si la distribución de
+    cargas alrededor del núcleo no es esférica, el gradiente de campo eléctrico
+    desdobla la línea en un doblete. Los ángulos $\alpha,\beta,\gamma$ orientan ese
+    gradiente respecto al haz y $\eta$ mide cuánto se aparta de la simetría axial.
+  \item \textbf{Campo magnético hiperfino} (en tesla): en un material magnético,
+    los electrones crean en el núcleo un campo muy intenso (unos 33\,T en el
+    hierro, cientos de veces el de un imán de nevera). El campo separa los niveles
+    nucleares y la línea única se convierte en un \emph{sextete} de seis líneas;
+    en el hierro, las exteriores quedan a unos $\pm5.3$\,mm/s.
+\end{itemize}
+
+Las intensidades relativas de las seis líneas dependen del ángulo $\theta$ entre el campo y el haz~\cite{greenwood,gutlich}: siguen la proporción $3:x:1:1:x:3$ con
+\begin{equation}
+  x = \frac{4\sin^2\theta}{1+\cos^2\theta}.
+\end{equation}
+Con el campo paralelo al haz ($\theta=0$) es $x=0$ y se ven solo cuatro líneas; con
+el campo perpendicular, $x=4$; si los campos de la muestra apuntan en todas las
+direcciones (polvo sin imanar, opción \emph{Isotrópico}), el promedio da $x=2$, la
+proporción típica $3:2:1:1:2:3$.
+
+Los parámetros hiperfinos no dependen del aparato sino de la muestra y de sus
+condiciones (temperatura, campo aplicado). Los controles físicos calculan algunos de
+ellos a partir de esas condiciones en lugar de pedirlos directamente.
+
+\subsection{Las vibraciones del cristal: el modelo de Debye}
+\label{sec:debye}
+
+\paragraph{De qué depende $f$.} Los átomos de un sólido no están quietos: vibran
+alrededor de su posición de equilibrio, más cuanto mayor es la temperatura, y algo
+incluso en el cero absoluto (movimiento de punto cero, un efecto cuántico). Cuanto más
+se mueve el núcleo, más difícil es que el cristal entero absorba el retroceso. La relación exacta es~\cite{gutlich}
+\begin{equation}
+  f = \exp\!\left(-\,\frac{E_\gamma^2\,\langle x^2\rangle}{(\hbar c)^2}\right),
+  \label{eq:fx2}
+\end{equation}
+donde $\langle x^2\rangle$ es el desplazamiento cuadrático medio del núcleo en la
+dirección del haz. Para calcular $f$ hace falta, por tanto, un modelo de cómo vibra
+el cristal.
+
+\paragraph{Fonones.} Las vibraciones de un cristal no son independientes átomo a
+átomo: como los átomos están acoplados, el cristal vibra en \emph{modos colectivos}
+(ondas que recorren la red, como el sonido), cada uno con su frecuencia. En mecánica
+cuántica cada modo solo puede tener energías en escalones de $\hbar\omega$; a esos
+cuantos de vibración se les llama \emph{fonones}. Calcular $\langle x^2\rangle$
+requiere saber cuántos modos hay de cada frecuencia, lo que se llama la
+\emph{densidad de estados} de fonones.
+
+\paragraph{La aproximación de Debye.} Peter Debye propuso en 1912~\cite{debye} una simplificación
+que funciona sorprendentemente bien: tratar el cristal como un medio elástico continuo
+en el que todas las ondas viajan a la velocidad del sonido. Entonces el número de modos
+con frecuencia $\omega$ crece como $\omega^2$, y se corta en una frecuencia máxima
+$\omega_\mathrm{D}$ elegida para que el número total de modos sea el correcto (tres
+por átomo). Esa frecuencia se expresa como una temperatura,
+\begin{equation}
+  \thD = \frac{\hbar\,\omega_\mathrm{D}}{\kB},
+\end{equation}
+la \textbf{temperatura de Debye}, que resume en un solo número lo «rígido» que es el
+cristal: un sólido duro y de átomos ligeros tiene $\thD$ alta (el diamante, unos
+2200\,K); uno blando y de átomos pesados, baja (el plomo, unos 100\,K)~\cite{kittel}. Su
+significado práctico: por debajo de $\thD$ muchos modos están «congelados» (no hay
+energía térmica suficiente para excitarlos) y por encima todos vibran de forma
+clásica. Los textos de física del estado sólido desarrollan el modelo en
+detalle~\cite{kittel,ashcroft}.
+
+\paragraph{El factor de Lamb-Mössbauer en el modelo de Debye.} Con esa densidad de
+estados, la ecuación~\eqref{eq:fx2} da la fórmula que usa el programa~\cite{gutlich},
+la misma que implementa Nexus en \texttt{nexus.theory}~\cite{nexus}:
+\begin{equation}
+  f(T) = \exp\!\left[-\frac{6\ER}{\kB\thD}\left(\frac14
+    + \left(\frac{T}{\thD}\right)^{2}\int_0^{\thD/T}\frac{x\,dx}{e^x-1}\right)\right].
+  \label{eq:fdebye}
+\end{equation}
+Cada término tiene un significado sencillo:
+\begin{itemize}
+  \item $\ER/(\kB\thD)$ compara la energía de retroceso con la energía típica de
+    un fonón: si el retroceso es pequeño frente a lo que el cristal puede absorber
+    colectivamente, $f$ es grande. Por eso los isótopos de gamma muy energético
+    (retroceso grande) solo dan buen efecto Mössbauer a baja temperatura.
+  \item El $\frac14$ es la vibración de punto cero: hace que $f<1$ incluso a 0\,K.
+  \item La integral es la vibración térmica: crece con la temperatura.
+\end{itemize}
+Dos límites ayudan a entender la fórmula:
+\begin{equation}
+  T \ll \thD:\quad f \approx \exp\!\left(-\frac{3\ER}{2\kB\thD}\right),
+  \qquad\qquad
+  T \gg \thD:\quad f \approx \exp\!\left(-\frac{6\ER\,T}{\kB\thD^2}\right).
+\end{equation}
+A baja temperatura $f$ casi no cambia; a alta temperatura cae exponencialmente con $T$,
+tanto más deprisa cuanto más blando es el cristal (porque $\thD$ aparece al cuadrado).
+
+\paragraph{De dónde sale $\thD$ en el programa.} Nexus trae, para cada material, el
+valor de $f$ a temperatura ambiente, pero no la temperatura de Debye. El subcomando
+\texttt{listar} busca la $\thD$ que, con la ecuación~\eqref{eq:fdebye} a 300\,K, da
+exactamente ese $f$ (con el método de Brent~\cite{brent}, en la implementación de
+SciPy~\cite{scipy}), y la guarda en \archivo{DebyeMateriales.txt}. Así los dos modos
+de la interfaz (parámetros de Nexus y controles físicos) coinciden a 300\,K. Para el
+hierro, $f_{300\,\mathrm{K}} = 0.796$ da $\thD = 435.4$\,K. Esta «temperatura de
+Debye Mössbauer» no tiene por qué coincidir con la que se mide por calorimetría
+(en el hierro, del orden de 470\,K~\cite{kittel}), porque el modelo de Debye es una aproximación y
+cada experimento pondera de forma distinta los fonones; el valor se puede editar en
+la interfaz.
+
+\paragraph{Ejemplo.} En el $^{57}$Fe, $\ER/\kB = 22.7$\,K. La tabla~\ref{tab:fT}
+muestra cómo cambia $f$ con la temperatura y con la rigidez del cristal. El efecto en
+el espectro es directo: la profundidad de las líneas es aproximadamente proporcional
+a $f$ en muestras delgadas.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& 4\,K & 77\,K & 300\,K & 600\,K & 1000\,K \\
+\midrule
+$f$, hierro ($\thD=435$\,K) & 0.925 & 0.910 & 0.796 & 0.645 & 0.485 \\
+Doppler 2.º orden respecto a 300\,K (mm/s) & $+0.122$ & $+0.117$ & 0 & $-0.208$ & $-0.496$ \\
+\midrule
+& \multicolumn{2}{c}{$\thD=150$\,K} & $\thD=300$\,K & \multicolumn{2}{c}{$\thD=600$\,K} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-4}\cmidrule(lr){5-6}
+$f$ a 300\,K, $^{57}$Fe & \multicolumn{2}{c}{0.160} & 0.627 & \multicolumn{2}{c}{0.882} \\
+\bottomrule
+\end{tabular}
+\caption{Factor de Lamb-Mössbauer y desplazamiento Doppler de segundo orden del
+$^{57}$Fe en el modelo de Debye. Arriba, el hierro a varias temperaturas; abajo,
+el efecto de la rigidez del cristal a temperatura ambiente.}
+\label{tab:fT}
+\end{table}
+
+\subsection{El desplazamiento Doppler de segundo orden}
+
+Los núcleos que vibran se mueven a gran velocidad, aunque en promedio no van a ninguna
+parte. El efecto Doppler ordinario (proporcional a $v$) se anula al promediar, pero la
+relatividad especial añade un efecto proporcional a $v^2$, la \emph{dilatación del tiempo}, señalada a la vez por Pound y Rebka~\cite{pound} y por
+Josephson~\cite{josephson}: el reloj de un núcleo en movimiento va más despacio y la energía que ve
+el laboratorio es algo menor. El resultado es un desplazamiento de todo el espectro,
+\begin{equation}
+  \delta_\mathrm{SOD} = -\frac{\langle v^2\rangle}{2c},
+\end{equation}
+que se suma al isomer shift y no se puede distinguir de él en un único espectro. En el
+modelo de Debye,
+\begin{equation}
+  \delta_\mathrm{SOD}(T) = -\frac{9\kB\thD}{16Mc}\left[1 + 8\left(\frac{T}{\thD}\right)^{4}
+    \int_0^{\thD/T}\frac{x^3\,dx}{e^x-1}\right].
+\end{equation}
+A alta temperatura $\langle v^2\rangle \to 3\kB T/M$ (equipartición) y el
+desplazamiento disminuye linealmente, unos $-7.3\times10^{-4}$\,mm/s por kelvin en
+el hierro; a 0\,K queda la parte de punto cero, $-0.119$\,mm/s. El isomer shift que
+se introduce en la interfaz se interpreta como el valor a 300\,K, así que el programa
+suma solo la \emph{diferencia} $\delta_\mathrm{SOD}(T) - \delta_\mathrm{SOD}(300\,\mathrm{K})$
+(tabla~\ref{tab:fT}). Al enfriar el hierro a 4\,K el espectro se desplaza
+$+0.12$\,mm/s, más que la anchura natural de la línea.
+
+\subsection{El orden magnético y la teoría de campo medio}
+\label{sec:campomedio}
+
+\paragraph{Por qué el campo hiperfino depende de la temperatura.} En un material
+magnético, cada ion tiene un pequeño momento magnético (su \emph{spin} $S$). La
+interacción de intercambio, de origen cuántico, tiende a alinearlos: todos en el mismo
+sentido en un ferromagnético, como el hierro, o alternados en un antiferromagnético,
+como la hematita. La agitación térmica tiende a desordenarlos. A 0\,K domina el orden y
+los spins están perfectamente alineados; al subir la temperatura el alineamiento medio
+disminuye, y se pierde por completo a la \emph{temperatura de orden}: la de Curie $T_c$
+(ferromagnéticos) o la de Néel $T_N$ (antiferromagnéticos). El campo hiperfino es
+proporcional a ese alineamiento medio, la \emph{imanación reducida}
+$m(T) = M(T)/M(0)$:
+\begin{equation}
+  B_\mathrm{int}(T) = B_\mathrm{hf}(0)\,m(T).
+\end{equation}
+
+\paragraph{La aproximación de campo medio.} Calcular $m(T)$ exactamente es un problema
+de muchos cuerpos muy difícil. La aproximación de campo medio de Weiss~\cite{weiss} lo
+simplifica suponiendo que cada spin no ve a sus vecinos uno a uno, sino un campo
+promedio proporcional a la imanación de todo el material. Un spin en un campo conocido
+es un problema resuelto: su orientación media la da la \emph{función de Brillouin} $B_S$~\cite{blundell,ashcroft}. Como el campo depende a su vez de la imanación, la condición es
+autoconsistente:
+\begin{equation}
+  m = B_S\!\left(\frac{3S}{S+1}\,\frac{T_c}{T}\,m\right),
+  \qquad
+  B_S(y) = \frac{2S+1}{2S}\coth\!\left(\frac{2S+1}{2S}\,y\right)
+         - \frac{1}{2S}\coth\!\left(\frac{y}{2S}\right).
+\end{equation}
+El programa resuelve esta ecuación por bisección. La solución vale 1 a 0\,K, se
+mantiene cerca de 1 mientras $T \ll T_c$, cae cada vez más deprisa al acercarse a
+$T_c$ y es 0 por encima. Para el hierro ($S=1$, $T_c = 1043$\,K,
+$B_\mathrm{hf}(0) = 33.9$\,T) da:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$T$ (K) & 4 & 77 & 300 & 600 & 900 & 1000 \\
+\midrule
+$m(T)$ & 1.000 & 1.000 & 0.994 & 0.896 & 0.575 & 0.327 \\
+$B_\mathrm{int}$ (T) & 33.9 & 33.9 & 33.7 & 30.4 & 19.5 & 11.1 \\
+\bottomrule
+\end{tabular}
+\caption{Imanación reducida y campo hiperfino del hierro en campo medio.}
+\label{tab:campomedio}
+\end{table}
+
+El campo medio reproduce bien la forma general, pero es una aproximación: ignora las
+ondas de spin (que reducen $m$ antes de lo previsto a baja temperatura) y las fluctuaciones cerca de $T_c$~\cite{blundell}. A 300\,K da 33.7\,T frente a los 33.0\,T medidos en el hierro~\cite{gutlich}. Las propiedades de cada material ($S$, $T_c$ o $T_N$, $B_\mathrm{hf}(0)$
+y tipo de orden) están en \archivo{MagnetismoMateriales.txt}, que se edita a mano.
+
+\subsection{El campo magnético externo}
+
+Un imán aplicado a la muestra modifica el campo que ve el núcleo. El programa
+distingue tres casos:
+\begin{itemize}
+  \item \textbf{Ferro/ferrimagnético.} El campo externo alinea la imanación de la
+    muestra. En el hierro, el campo hiperfino es \emph{antiparalelo} al momento del
+    átomo (lo crea la polarización de los electrones internos~\cite{gutlich}), de modo que el
+    campo aplicado se resta:
+    $B_\mathrm{ef} = |B_\mathrm{int} - B_\mathrm{ext}|$.
+    Las líneas exteriores del sextete se acercan al centro al subir el campo.
+  \item \textbf{Antiferromagnético.} Con un campo suficientemente intenso, las dos
+    subredes de spins giran hasta quedar perpendiculares al campo (\emph{spin-flop}~\cite{blundell}),
+    y los dos campos se suman en cuadratura:
+    $B_\mathrm{ef} = \sqrt{B_\mathrm{int}^2 + B_\mathrm{ext}^2}$.
+  \item \textbf{Sin orden magnético.} El núcleo ve solo el campo aplicado:
+    $B_\mathrm{ef} = B_\mathrm{ext}$.
+\end{itemize}
+Además, cuando el campo externo fija la dirección del campo en el núcleo, la muestra
+deja de ser isotrópica: el programa desactiva la opción \emph{Isotrópico} y usa el
+ángulo elegido (paralelo o perpendicular al haz), lo que cambia las intensidades de
+las líneas según la fórmula de $x$ anterior. Con 5\,T paralelos al haz, el sextete
+del hierro pierde las líneas 2 y 5 y muestra cuatro líneas, como se ve en la
+verificación (sección~\ref{sec:verificacion}).
+
+\subsection{Cómo se combinan los controles}
+
+Al mover cualquier control físico, la interfaz recalcula al momento:
+\begin{enumerate}
+  \item $f$ a partir de $T$, $\thD$, la energía $E_\gamma$ y la masa $M$ del isótopo
+    (\archivo{DatosIsotopos.txt}), con la ecuación~\eqref{eq:fdebye};
+  \item el isomer shift efectivo: el introducido más
+    $\delta_\mathrm{SOD}(T) - \delta_\mathrm{SOD}(300\,\mathrm{K})$;
+  \item $B_\mathrm{int}$ a partir de $T$, $S$, $T_c$ y $B_\mathrm{hf}(0)$;
+  \item $B_\mathrm{ef}$ y su orientación a partir del campo externo y del tipo de orden.
+\end{enumerate}
+Esos valores son los que recibe Nexus, igual que si se hubieran introducido a mano.
+Las fórmulas de Debye implementadas en Java se compararon con las de
+\texttt{nexus.theory} (sección~\ref{sec:verificacion}).
+
+%======================================================================
+\section{Estado previo a la revisión}
+
+Antes de la revisión, el proyecto ya tenía estas características (según el código):
 
 \begin{itemize}
   \item \textbf{Motor unificado} (\archivo{moss\_engine.py}): los parámetros se
@@ -107,13 +420,13 @@ características (según el código y las fechas de los archivos):
   \item \textbf{Ejecución fuera del hilo de la interfaz} (\texttt{SwingWorker}),
     con mensaje de error que muestra las últimas líneas de salida del motor.
   \item \textbf{Empaquetado} para Linux (\archivo{.deb}) y Windows
-    (\archivo{.exe}, \archivo{.zip}), generados el 30 de septiembre y el 1 de octubre.
-  \item \textbf{Botón «Ajustar isótopo»} y tabla \archivo{MaterialIsotopo.txt}
-    (13 de octubre): selecciona el isótopo Mössbauer que corresponde al material.
+    (\archivo{.exe}, \archivo{.zip}).
+  \item \textbf{Botón «Ajustar isótopo»} y tabla \archivo{MaterialIsotopo.txt}:
+    selecciona el isótopo Mössbauer que corresponde al material.
 \end{itemize}
 
 %======================================================================
-\section{Revisión del 14 de octubre: problemas encontrados}
+\section{Revisión: problemas encontrados}
 
 El código compilaba y el motor funcionaba, pero la revisión encontró lo siguiente:
 
@@ -137,15 +450,15 @@ El código compilaba y el motor funcionaba, pero la revisión encontró lo sigui
   \item \textbf{Restos de desarrollo} en \archivo{python/}: scripts antiguos,
     un cuaderno Jupyter y archivos generados.
   \item \textbf{Instaladores desactualizados}: \archivo{dist/} es anterior a los
-    cambios del 13 de octubre.
+    últimos cambios del código.
 \end{enumerate}
 
 %======================================================================
-\section{Mejoras realizadas el 14 de octubre}
+\section{Mejoras realizadas}
 
 \subsection{Correcciones}
 
-\begin{table}[h]
+\begin{table}[H]
 \centering
 \small
 \begin{tabularx}{\textwidth}{@{}p{4.2cm}X@{}}
@@ -176,34 +489,21 @@ velocidades (también asimétrico, por ejemplo $-4$ a $6$\,mm/s). Lo usan
 \emph{Generar espectro} y la ventana \emph{Interactive}, donde el eje X queda fijo.
 
 \paragraph{Controles físicos.} Un botón alterna entre los parámetros de Nexus en
-bruto y unos controles físicos:
-\begin{itemize}
-  \item \textbf{Temperatura} y \textbf{temperatura de Debye} $\theta_D$:
-    \begin{equation*}
-      f(T) = \exp\!\left[-\frac{6E_R}{k_B\theta_D}\left(\frac14
-        + \left(\frac{T}{\theta_D}\right)^{2}\int_0^{\theta_D/T}\frac{x\,dx}{e^x-1}\right)\right],
-      \qquad E_R=\frac{E_\gamma^2}{2Mc^2}.
-    \end{equation*}
-    También se calcula el desplazamiento Doppler de segundo orden, que se suma
-    al isomer shift referido a 300\,K.
-  \item \textbf{Campo interno} $B_\text{int}(T)=B_\text{hf}(0)\,m(T)$, donde
-    $m$ es la imanación reducida de campo medio (función de Brillouin con el
-    spin $S$ y la temperatura de orden $T_c$/$T_N$).
-  \item \textbf{Campo externo} con su dirección respecto al haz. Se resta del
-    interno en materiales ferro/ferrimagnéticos y se suma en cuadratura en los
-    antiferromagnéticos. Cuando orienta la muestra, el sitio deja de ser isotrópico.
-\end{itemize}
-$\theta_D$ se obtiene invirtiendo el $f$ que trae Nexus a 300\,K, de modo que
-los dos modos coinciden a temperatura ambiente. Las propiedades magnéticas
-están en \archivo{MagnetismoMateriales.txt}, que se edita a mano. El diálogo
-\emph{Set HF (Manual)} pide la temperatura y el campo externo cuando están
-activos los controles físicos.
+bruto y unos controles que describen la muestra y su entorno: temperatura (1 a
+1500\,K), campo externo (0 a 15\,T) y su dirección respecto al haz, y las
+propiedades del cristal (temperatura de Debye, spin, temperatura de orden, campo
+hiperfino a 0\,K y tipo de orden), que se rellenan al elegir el material y se pueden
+editar. A partir de ellos el programa calcula el factor de Lamb-Mössbauer, la
+corrección Doppler de segundo orden del isomer shift y el campo efectivo en el núcleo,
+como se explica en la sección~\ref{sec:fisica}. Una línea bajo los controles muestra
+los valores resultantes. El diálogo \emph{Set HF (Manual)} pide la temperatura y el
+campo externo cuando están activos los controles físicos.
 
 \subsection{Organización del proyecto}
 \begin{itemize}
   \item Repositorio git con \archivo{.gitignore} (excluye \archivo{build/},
     \archivo{dist/}, \archivo{target/} y los archivos que genera el motor).
-  \item Copia de seguridad en \archivo{Interactive\_Moss\_backup\_2026-10-14}.
+  \item Copia de seguridad del proyecto en una carpeta aparte, junto a la original.
   \item Eliminados los restos de desarrollo de \archivo{python/}.
   \item Los scripts de empaquetado incluyen los nuevos archivos de datos
     (el de Windows conserva sus finales de línea CRLF).
@@ -211,52 +511,178 @@ activos los controles físicos.
 
 \subsection{Historial de commits}
 
-\begin{table}[h]
+\begin{table}[H]
 \centering
 \small
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}ll@{}}
 \toprule
-Commit & Hora & Descripción \\
+Commit & Descripción \\
 \midrule
-\commit{71a8df9} & 20:42 & Estado inicial (incluye las correcciones y el rango del eje X) \\
-\commit{07bd258} & 20:45 & Elimina restos de desarrollo de la carpeta \archivo{python} \\
-\commit{abc6654} & 21:09 & Controles físicos \\
-\commit{8c8cfbc} & 21:09 & Diálogo «Set HF (Manual)» según el modo \\
+\commit{71a8df9} & Estado inicial (incluye las correcciones y el rango del eje X) \\
+\commit{07bd258} & Elimina restos de desarrollo de la carpeta \archivo{python} \\
+\commit{abc6654} & Controles físicos \\
+\commit{8c8cfbc} & Diálogo «Set HF (Manual)» según el modo \\
 \bottomrule
 \end{tabular}
-\caption{Commits del 14 de octubre de 2026.}
+\caption{Commits de la revisión, en orden.}
 \end{table}
 
 %======================================================================
 \section{Verificación}
+\label{sec:verificacion}
 
 Todas las pruebas se hicieron en el equipo de desarrollo. Las de la interfaz se
 ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes Swing reales.
 
 \begin{itemize}
-  \item \textbf{Compilación} con \texttt{javac --release 25} sin errores, también
+  \item \textbf{Compilación} con \texttt{javac -{}-release 25} sin errores, también
     en el estado intermedio entre los dos últimos commits.
   \item \textbf{Fórmulas físicas}: las implementaciones Java de $f(T)$ y del
     Doppler de segundo orden coinciden con \texttt{nexus.theory} con diferencias
-    menores que $10^{-7}$ (tres valores de $\theta_D$ y seis temperaturas).
+    menores que $10^{-7}$ (tres valores de $\thD$ y seis temperaturas).
     Brillouin: $m(0.9\,T_c)=0.525$ con $S=1/2$, como en los valores conocidos.
   \item \textbf{Espectros}: el espectro generado desde la interfaz en modo
     físico (Fe, 300\,K, 5\,T paralelos al haz) coincide con una llamada directa
     al motor (diferencia máxima de 0.0014, por el redondeo del campo) y
     muestra cuatro líneas, como corresponde a la geometría longitudinal.
-  \item \textbf{Ventana interactiva}: el ajuste termina en 1.4\,s con la ventana
+  \item \textbf{Ventana interactiva}: el ajuste termina con la ventana
     respondiendo; el eje X se mantiene fijo al mover los sliders.
   \item \textbf{Diálogo manual}: valores aplicados en los dos modos, redondeo
     correcto y rechazo de valores fuera de rango sin aplicar nada.
 \end{itemize}
 
 %======================================================================
+\section{Rendimiento}
+\label{sec:rendimiento}
+
+Esta sección responde a la pregunta práctica de cuánto hay que esperar con cada
+acción del programa y por qué.
+
+\subsection{Cómo se midió}
+
+\begin{itemize}
+  \item \textbf{Equipo}: portátil con Intel Core i5-1235U (10 núcleos, 12 hilos),
+    7.5\,GiB de RAM, Linux; Python 3.13 (Anaconda), Nexus 2.0.0 y OpenJDK 25.
+  \item \textbf{Método}: cada medida es la mediana de 5 a 30 repeticiones, después de
+    una ejecución de calentamiento. La variación entre repeticiones fue pequeña
+    (normalmente menos del 5\,\%). Las pruebas de ventanas usaron \texttt{xvfb}.
+  \item \textbf{Caso de referencia}: hierro ($^{57}$Fe) con un sextete de 33\,T,
+    512 canales de velocidad entre $-10$ y $10$\,mm/s, que es lo que usa el programa
+    por defecto.
+\end{itemize}
+En un ordenador más lento los tiempos crecerán aproximadamente en proporción; el
+reparto entre etapas debería mantenerse.
+
+\subsection{Tiempo de cada acción}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{5.2cm}cX@{}}
+\toprule
+Acción & Tiempo & Qué ocupa el tiempo \\
+\midrule
+Abrir la ventana principal & $\approx 0.5$\,s & Arranque de Java y de Swing
+  (0.23\,s desde que empieza el programa hasta que la ventana es visible). \\
+\emph{Generar espectro} (512 canales) & 0.69\,s & 0.68\,s en arrancar Python y
+  cargar Nexus; el cálculo en sí, 0.6\,ms. \\
+\emph{Generar espectro} (8192 canales) & 0.71\,s & Igual; el cálculo sube a 11\,ms. \\
+Abrir la ventana \emph{Interactive} & $\approx 0.8$\,s & Cargar Tkinter, Matplotlib y
+  Nexus y dibujar la primera gráfica. \\
+Mover un slider en \emph{Interactive} & $\approx 75$\,ms & Redibujar la figura
+  (unos 37\,ms) y refrescar la ventana; el cálculo, menos de 1\,ms. Equivale a unos
+  13 refrescos por segundo. \\
+\emph{Ajustar} en \emph{Interactive} & 0.2 a 0.3\,s & 6 a 10 iteraciones del
+  optimizador de Nexus (Levenberg-Marquardt~\cite{levenberg,marquardt}, con
+  Ceres Solver~\cite{ceres}) para 4 parámetros. \\
+Mover un control físico & 0.1\,ms & Fórmulas de Debye y Brillouin en Java. \\
+\texttt{listar} (al preparar la instalación) & 0.71\,s & Casi todo, cargar Nexus. \\
+\bottomrule
+\end{tabularx}
+\caption{Tiempo de cada acción en el equipo de desarrollo (motor sin empaquetar).}
+\label{tab:acciones}
+\end{table}
+
+El tiempo del ajuste depende del punto de partida y de los datos: con un sextete de
+hierro con ruido estadístico y el campo inicial a 1, 2 o 3\,T del correcto, el ajuste
+convergió siempre al valor correcto ($B = 33.00$\,T) en 0.19 a 0.31\,s. Con datos más
+complicados (muchos artefactos experimentales activados, puntos de partida lejanos) puede
+tardar varias veces más; como se ejecuta en un hilo aparte, la ventana sigue
+respondiendo mientras tanto.
+
+\subsection{Dónde se va el tiempo}
+
+La conclusión principal de las medidas es que \textbf{el cálculo físico es casi
+instantáneo y el tiempo de espera se va en arrancar el motor}. Cada vez que se pulsa
+\emph{Generar espectro}, Java lanza un proceso de Python nuevo, que tiene que cargar
+Nexus y sus dependencias (NumPy~\cite{numpy}, SciPy~\cite{scipy}; unos 0.5\,s solo para \texttt{import nexus}) antes de calcular
+nada. El cálculo de Nexus, escrito en C++, tarda menos de un milisegundo en el caso
+de referencia y crece aproximadamente en proporción al número de canales
+(tabla~\ref{tab:canales}).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lc@{}}
+\toprule
+Caso (solo el cálculo de Nexus) & Tiempo \\
+\midrule
+Fe, 128 canales & 0.3\,ms \\
+Fe, 512 canales (con o sin campo, isotrópico u orientado) & 0.6\,ms \\
+Fe, 2048 canales & 1.9\,ms \\
+Fe, 8192 canales & 11\,ms \\
+Fe, 512 canales, 5 sitios (distribución de cuadrupolo) & 1.1\,ms \\
+$^{119}$Sn en SnO$_2$ con cuadrupolo, 512 canales & 0.9\,ms \\
+$^{161}$Dy en Dy, 512 canales & 0.8\,ms \\
+\bottomrule
+\end{tabular}
+\caption{Tiempo del cálculo del espectro, sin contar el arranque del motor.}
+\label{tab:canales}
+\end{table}
+
+Ni el campo magnético, ni la orientación, ni el cuadrupolo cambian el tiempo de forma
+apreciable. La distribución de cuadrupolo de la ventana \emph{Interactive}, que suma
+cinco sitios, lo duplica, pero sigue en el orden del milisegundo. En la ventana
+\emph{Interactive}, que mantiene el motor cargado, el límite lo pone Matplotlib al
+redibujar la gráfica, no la física.
+
+\subsection{Memoria y espacio en disco}
+
+\begin{itemize}
+  \item \textbf{Memoria del motor}: unos 194\,MB de memoria máxima por cálculo, de
+    los que 193\,MB son las bibliotecas cargadas (Nexus, NumPy, SciPy); el espectro
+    apenas añade nada. Con 8192 canales, 198\,MB. La memoria se libera al terminar,
+    porque el proceso se cierra después de cada espectro.
+  \item \textbf{Archivo de salida}: un espectro de 512 canales ocupa unos 9\,KB de texto.
+  \item \textbf{Instaladores}: \archivo{.deb} de 87\,MB, \archivo{.exe} de 102\,MB y
+    \archivo{.zip} de 100\,MB. El motor empaquetado ocupa 258\,MB una vez instalado,
+    casi todo por Python, NumPy, SciPy y Nexus.
+\end{itemize}
+
+\subsection{Versión empaquetada}
+
+El motor generado con PyInstaller que hay en \archivo{build/} (anterior a las mejoras,
+pero con las mismas bibliotecas) tarda unos 1.6\,s por espectro, frente a 0.69\,s del
+motor sin empaquetar, porque tiene que cargar el intérprete y las bibliotecas
+desde su propia carpeta en cada ejecución. Usa menos memoria (134\,MB) porque solo
+incluye los módulos necesarios. Los tiempos en Windows no se han medido.
+
+\subsection{Cómo mejorarlo}
+
+Como el cálculo dura milisegundos, la forma de hacer \emph{Generar espectro}
+prácticamente instantáneo es no arrancar el motor en cada pulsación: mantener un
+proceso de Python abierto durante toda la sesión, al que Java envía los parámetros y
+del que recibe el espectro. Con eso el tiempo por espectro bajaría de 0.7\,s (1.6\,s
+empaquetado) a unos pocos milisegundos más la comunicación, y los controles físicos
+podrían actualizar el espectro de la ventana principal en tiempo real, como ya hace la
+ventana \emph{Interactive}.
+
+%======================================================================
 \section{Estado actual y limitaciones}
 
 \begin{itemize}
-  \item \textbf{Instaladores}: \archivo{dist/} contiene versiones del 30 de
-    septiembre y del 1 de octubre, sin ninguna de las mejoras. Hay que volver
-    a generarlos.
+  \item \textbf{Instaladores}: \archivo{dist/} contiene versiones anteriores a
+    todas las mejoras. Hay que volver a generarlos.
   \item \textbf{Windows y Nexus 1.2.0}: el script de Windows genera los datos con
     \texttt{listar}, que ahora usa \texttt{nexus.theory.LambMoessbauerDebye}.
     No se ha comprobado que esa función exista en Nexus 1.2.0.
@@ -264,6 +690,12 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
     a 33.0\,T medidos), un único sitio por material (la magnetita real tiene dos),
     modelo spin-flop simple para antiferromagnéticos y sin campo inducido en
     paramagnéticos.
+  \item \textbf{Signo del campo externo en ferrimagnéticos}: el programa resta siempre
+    el campo externo en los materiales ferro/ferrimagnéticos. En un ferrimagnético el
+    signo depende de la subred: en la magnetita, los momentos del sitio A son
+    antiparalelos a la imanación total, de modo que en ese sitio el campo aplicado
+    debería \emph{sumarse}~\cite{greenwood,gutlich}. Como \archivo{MagnetismoMateriales.txt} describe la
+    magnetita con el sitio A, sus espectros con campo externo no son fiables.
   \item \textbf{Ventana Interactive}: no tiene controles físicos; usa sus sliders propios.
   \item \textbf{Sin pruebas automáticas}: las verificaciones fueron manuales o
     con scripts temporales.
@@ -278,13 +710,123 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
 
 \begin{enumerate}
   \item Volver a generar los instaladores de Linux y Windows y probarlos en
-    equipos limpios, comprobando \texttt{listar} con Nexus 1.2.0.
+    equipos limpios, comprobando \texttt{listar} con Nexus 1.2.0 y midiendo los
+    tiempos en Windows.
+  \item Mantener el motor abierto durante la sesión (sección~\ref{sec:rendimiento})
+    para que \emph{Generar espectro} sea casi instantáneo.
   \item Añadir pruebas automáticas: las fórmulas de \archivo{FisicaMossbauer}
     comparadas con \texttt{nexus.theory}, y el motor con espectros de referencia.
   \item Revisar y ampliar \archivo{MagnetismoMateriales.txt} con valores
-    bibliográficos, y considerar materiales con varios sitios.
+    bibliográficos, considerar materiales con varios sitios y añadir el signo del
+    campo externo por subred en los ferrimagnéticos.
   \item Valorar los controles físicos en la ventana interactiva.
   \item Al arrancar, seleccionar automáticamente el isótopo del material.
 \end{enumerate}
+
+%======================================================================
+\begin{thebibliography}{99}
+\small
+\setlength{\itemsep}{2pt}
+
+\bibitem{nexus}
+L.~Bocklage, \emph{Nexus -- Nuclear Elastic X-ray scattering Universal Software},
+Deutsches Elektronen-Synchrotron DESY. Programa, versiones 2.0.0 (Linux) y 1.2.0
+(Windows). Zenodo, DOI general de todas las versiones:
+\href{https://doi.org/10.5281/zenodo.7716207}{10.5281/zenodo.7716207}.
+Documentación: \url{https://fs-mcp.pages.desy.de/nuclear-nexus/}.
+
+\bibitem{swig}
+D.~M. Beazley, «SWIG: An easy to use tool for integrating scripting languages with C
+and C++», en \emph{Proceedings of the 4th Annual USENIX Tcl/Tk Workshop}, Monterey (CA),
+1996. \url{https://www.usenix.org/publications/library/proceedings/tcl96/full_papers/beazley/}.
+
+\bibitem{numpy}
+C.~R. Harris \emph{et al.}, «Array programming with NumPy», \emph{Nature}
+\textbf{585}, 357--362 (2020).
+\href{https://doi.org/10.1038/s41586-020-2649-2}{doi:10.1038/s41586-020-2649-2}.
+
+\bibitem{scipy}
+P.~Virtanen \emph{et al.}, «SciPy 1.0: fundamental algorithms for scientific computing
+in Python», \emph{Nature Methods} \textbf{17}, 261--272 (2020).
+\href{https://doi.org/10.1038/s41592-019-0686-2}{doi:10.1038/s41592-019-0686-2}.
+
+\bibitem{matplotlib}
+J.~D. Hunter, «Matplotlib: A 2D graphics environment», \emph{Computing in Science \&
+Engineering} \textbf{9}(3), 90--95 (2007).
+\href{https://doi.org/10.1109/MCSE.2007.55}{doi:10.1109/MCSE.2007.55}.
+
+\bibitem{pyinstaller}
+PyInstaller Development Team, \emph{PyInstaller}, versión 6.22.3. Programa.
+\url{https://pyinstaller.org}.
+
+\bibitem{greenwood}
+N.~N. Greenwood y T.~C. Gibb, \emph{Mössbauer Spectroscopy}, Chapman and Hall,
+Londres (1971).
+
+\bibitem{gutlich}
+P.~Gütlich, E.~Bill y A.~X. Trautwein, \emph{Mössbauer Spectroscopy and Transition Metal
+Chemistry: Fundamentals and Applications}, Springer, Berlín (2011).
+\href{https://doi.org/10.1007/978-3-540-88428-6}{doi:10.1007/978-3-540-88428-6}.
+
+\bibitem{mossbauer}
+R.~L. Mössbauer, «Kernresonanzfluoreszenz von Gammastrahlung in Ir$^{191}$»,
+\emph{Zeitschrift für Physik} \textbf{151}, 124--143 (1958).
+\href{https://doi.org/10.1007/BF01344210}{doi:10.1007/BF01344210}.
+
+\bibitem{lamb}
+W.~E. Lamb, Jr., «Capture of neutrons by atoms in a crystal», \emph{Physical Review}
+\textbf{55}, 190--197 (1939).
+\href{https://doi.org/10.1103/PhysRev.55.190}{doi:10.1103/PhysRev.55.190}.
+
+\bibitem{debye}
+P.~Debye, «Zur Theorie der spezifischen Wärmen», \emph{Annalen der Physik}
+\textbf{344}(14), 789--839 (1912).
+\href{https://doi.org/10.1002/andp.19123441404}{doi:10.1002/andp.19123441404}.
+
+\bibitem{kittel}
+C.~Kittel, \emph{Introduction to Solid State Physics}, 8.ª ed., Wiley, Hoboken (2005).
+
+\bibitem{ashcroft}
+N.~W. Ashcroft y N.~D. Mermin, \emph{Solid State Physics}, Holt, Rinehart and Winston,
+Nueva York (1976).
+
+\bibitem{brent}
+R.~P. Brent, \emph{Algorithms for Minimization without Derivatives}, Prentice-Hall,
+Englewood Cliffs (1973).
+
+\bibitem{pound}
+R.~V. Pound y G.~A. Rebka, Jr., «Variation with temperature of the energy of recoil-free
+gamma rays from solids», \emph{Physical Review Letters} \textbf{4}, 274--275 (1960).
+\href{https://doi.org/10.1103/PhysRevLett.4.274}{doi:10.1103/PhysRevLett.4.274}.
+
+\bibitem{josephson}
+B.~D. Josephson, «Temperature-dependent shift of $\gamma$ rays emitted by a solid»,
+\emph{Physical Review Letters} \textbf{4}, 341--342 (1960).
+\href{https://doi.org/10.1103/PhysRevLett.4.341}{doi:10.1103/PhysRevLett.4.341}.
+
+\bibitem{weiss}
+P.~Weiss, «L'hypothèse du champ moléculaire et la propriété ferromagnétique»,
+\emph{Journal de Physique Théorique et Appliquée} \textbf{6}, 661--690 (1907).
+\href{https://doi.org/10.1051/jphystap:019070060066100}{doi:10.1051/jphystap:019070060066100}.
+
+\bibitem{blundell}
+S.~Blundell, \emph{Magnetism in Condensed Matter}, Oxford University Press, Oxford (2001).
+
+\bibitem{levenberg}
+K.~Levenberg, «A method for the solution of certain non-linear problems in least
+squares», \emph{Quarterly of Applied Mathematics} \textbf{2}(2), 164--168 (1944).
+\href{https://doi.org/10.1090/qam/10666}{doi:10.1090/qam/10666}.
+
+\bibitem{marquardt}
+D.~W. Marquardt, «An algorithm for least-squares estimation of nonlinear parameters»,
+\emph{Journal of the Society for Industrial and Applied Mathematics} \textbf{11}(2),
+431--441 (1963).
+\href{https://doi.org/10.1137/0111030}{doi:10.1137/0111030}.
+
+\bibitem{ceres}
+S.~Agarwal, K.~Mierle y The Ceres Solver Team, \emph{Ceres Solver}. Programa.
+\url{https://github.com/ceres-solver/ceres-solver}.
+
+\end{thebibliography}
 
 \end{document}
