@@ -4,6 +4,8 @@ import javax.swing.*;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class HyperfineParameter {
     private JSlider sliderMagneticField;
@@ -141,57 +143,75 @@ public class HyperfineParameter {
     public void setMaterial(String material) { fisicos.setMaterial(material); }
     public void setIsotopo(String isotopo) { fisicos.setIsotopo(isotopo); }
 
+    // Un valor del diálogo manual: el slider que modifica y su divisor (slider = valor × divisor)
+    private record EntradaManual(String etiqueta, JSlider slider, int divisor, JTextField campo) {
+        EntradaManual(String etiqueta, JSlider slider, int divisor) {
+            this(etiqueta, slider, divisor, new JTextField(formatear(slider.getValue() / (double) divisor)));
+        }
+
+        double minimo() { return slider.getMinimum() / (double) divisor; }
+        double maximo() { return slider.getMaximum() / (double) divisor; }
+    }
+
+    private static String formatear(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
+    }
+
     private void mostrarDialogoSetHF(JPanel parent) {
-        // Usamos un GridLayout para que quede como un formulario ordenado (filas x 2 columnas)
+        // En modo físico se piden la temperatura y el campo externo en lugar del campo y Lamb-Mössbauer de Nexus
+        List<EntradaManual> entradas = new ArrayList<>();
+        if (modoFisico) {
+            entradas.add(new EntradaManual("Temperatura (K):", fisicos.sliderTemperatura(), 1));
+            entradas.add(new EntradaManual("Campo externo (T):", fisicos.sliderCampoExterno(), 10));
+        } else {
+            entradas.add(new EntradaManual("Magnetic Field (T):", sliderMagneticField, 1));
+            entradas.add(new EntradaManual("Lamb-Mössbauer:", sliderLambMoessbauer, 100));
+        }
+        entradas.add(new EntradaManual("Isomer Shift (mm/s):", sliderIsomerShift, 100));
+        entradas.add(new EntradaManual("Quadrupole (mm/s):", sliderQuadrupole, 100));
+        entradas.add(new EntradaManual("Broadening (mm/s):", sliderBroadening, 100));
+
+        // Formulario ordenado (filas x 2 columnas); el rango permitido va en el tooltip
         JPanel panelEntrada = new JPanel(new GridLayout(0, 2, 10, 10));
+        for (EntradaManual e : entradas) {
+            panelEntrada.add(new JLabel(e.etiqueta()));
+            e.campo().setToolTipText("De " + formatear(e.minimo()) + " a " + formatear(e.maximo()));
+            panelEntrada.add(e.campo());
+        }
 
-        // Creamos los campos de texto inicializados con los valores actuales (usando tus propios getters)
-        JTextField txtMagField = new JTextField(String.valueOf(getMagneticField()));
-        JTextField txtIsomer = new JTextField(String.valueOf(getIsomerShift()));
-        JTextField txtQuad = new JTextField(String.valueOf(getQuadrupole()));
-        JTextField txtBroad = new JTextField(String.valueOf(getBroadening()));
-        JTextField txtLamb = new JTextField(String.valueOf(getLambMoessbauer()));
-
-        // Añadimos etiquetas y campos al panel
-        panelEntrada.add(new JLabel("Magnetic Field (T):")); panelEntrada.add(txtMagField);
-        panelEntrada.add(new JLabel("Isomer Shift (mm/s):")); panelEntrada.add(txtIsomer);
-        panelEntrada.add(new JLabel("Quadrupole (mm/s):")); panelEntrada.add(txtQuad);
-        panelEntrada.add(new JLabel("Broadening (mm/s):")); panelEntrada.add(txtBroad);
-        panelEntrada.add(new JLabel("Lamb-Mössbauer:")); panelEntrada.add(txtLamb);
-
-        // Mostramos el diálogo
-        int resultado = JOptionPane.showConfirmDialog(parent, panelEntrada, 
-                "Ingresar Parámetros Manualmente", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-
-        if (resultado == JOptionPane.OK_OPTION) {
-            try {
-                // Parsea los textos a Double y los ajusta a la escala entera de los sliders
-                
-                // Campo magnético (divisor 1)
-                double magVal = Double.parseDouble(txtMagField.getText());
-                sliderMagneticField.setValue((int) magVal);
-                
-                // Los demás usan divisor 100 (multiplicamos por 100 para pasarlo al slider)
-                double isoVal = Double.parseDouble(txtIsomer.getText());
-                sliderIsomerShift.setValue((int) (isoVal * 100));
-                
-                double quadVal = Double.parseDouble(txtQuad.getText());
-                sliderQuadrupole.setValue((int) (quadVal * 100));
-                
-                double broadVal = Double.parseDouble(txtBroad.getText());
-                sliderBroadening.setValue((int) (broadVal * 100));
-                
-                double lambVal = Double.parseDouble(txtLamb.getText());
-                sliderLambMoessbauer.setValue((int) (lambVal * 100));
-                
-                // Nota: Puedes agregar los ángulos y asimetría aquí siguiendo la misma lógica
-                
-            } catch (NumberFormatException ex) {
-                // Protección por si el usuario teclea letras o comas en lugar de puntos
-                JOptionPane.showMessageDialog(parent, 
-                    "Error: Ingrese solo valores numéricos válidos (use punto para decimales).", 
-                    "Error de Formato", JOptionPane.ERROR_MESSAGE);
+        String titulo = modoFisico ? "Ingresar Parámetros Manualmente (controles físicos)" : "Ingresar Parámetros Manualmente";
+        while (true) {
+            int resultado = JOptionPane.showConfirmDialog(parent, panelEntrada,
+                    titulo, JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (resultado != JOptionPane.OK_OPTION) {
+                return;
             }
+
+            // Primero se validan todos los valores; si alguno falla no se aplica ninguno
+            int[] valores = new int[entradas.size()];
+            String error = null;
+            for (int i = 0; i < entradas.size() && error == null; i++) {
+                EntradaManual e = entradas.get(i);
+                try {
+                    // Se acepta también la coma decimal
+                    double v = Double.parseDouble(e.campo().getText().trim().replace(',', '.'));
+                    if (!(v >= e.minimo() && v <= e.maximo())) {
+                        error = e.etiqueta() + " debe estar entre " + formatear(e.minimo()) + " y " + formatear(e.maximo()) + ".";
+                    }
+                    // Redondeo al paso del slider (con (int) 0.29 * 100 quedaba en 28)
+                    valores[i] = (int) Math.round(v * e.divisor());
+                } catch (NumberFormatException ex) {
+                    error = "Error: Ingrese solo valores numéricos válidos en " + e.etiqueta();
+                }
+            }
+            if (error != null) {
+                JOptionPane.showMessageDialog(parent, error, "Error de Formato", JOptionPane.ERROR_MESSAGE);
+                continue;  // se vuelve a mostrar el formulario con lo que se escribió
+            }
+            for (int i = 0; i < entradas.size(); i++) {
+                entradas.get(i).slider().setValue(valores[i]);
+            }
+            return;
         }
     }
     

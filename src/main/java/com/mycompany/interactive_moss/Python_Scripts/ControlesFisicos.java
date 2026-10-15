@@ -221,6 +221,10 @@ public class ControlesFisicos {
     // --- Valores que se pasan a Nexus ---
 
     public double getTemperatura() { return sliderTemperatura.getValue(); }
+
+    // Sliders que también se pueden fijar desde el diálogo "Set HF (Manual)"
+    JSlider sliderTemperatura() { return sliderTemperatura; }
+    JSlider sliderCampoExterno() { return sliderCampoExterno; }
     public double getCampoExterno() { return sliderCampoExterno.getValue() / 10.0; }
 
     // NaN si no hay datos del isótopo (DatosIsotopos.txt)
