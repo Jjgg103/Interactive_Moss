@@ -1,0 +1,290 @@
+% Informe técnico de Interactive_Moss
+% Compilar con LuaLaTeX (usa fontspec y polyglossia):
+%   lualatex informe_tecnico.tex   (dos veces, para el índice)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{spanish}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}[Scale=0.85]
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+% Nombres de archivo en monoespaciado que pueden partirse en / _ . -
+\newcommand{\archivo}[1]{\texttt{\hyphenchar\font=`\-\relax #1}}
+\newcommand{\commit}[1]{\texttt{\textcolor{teal}{#1}}}
+
+\title{\textbf{Interactive\_Moss}\\[4pt]
+  \large Informe técnico: estado del código y mejoras realizadas}
+\author{Proyecto Interactive\_Moss}
+\date{14 de octubre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Interactive\_Moss es un simulador de espectroscopía Mössbauer formado por
+una interfaz gráfica en Java Swing y un motor de cálculo en Python que usa la
+biblioteca Nexus (núcleo en C++). Este informe resume el estado del código, los
+problemas encontrados en la revisión del 14 de octubre de 2026 y las mejoras
+introducidas, con su verificación. El trabajo previo, hasta el 13 de octubre,
+se describe a partir del estado del código y de las fechas de los archivos,
+porque el proyecto no tenía control de versiones hasta el 14 de octubre.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Descripción del sistema}
+
+El programa calcula espectros de transmisión Mössbauer de un material dado y un
+isótopo resonante, a partir de los parámetros hiperfinos (campo magnético,
+isomer shift, cuadrupolo y sus ángulos, ensanchamiento y factor de
+Lamb-Mössbauer). Tiene tres componentes:
+
+\begin{description}
+  \item[Interfaz Java (Swing).] Ventana principal con selectores de material e
+    isótopo, parámetros hiperfinos, gráfica del espectro y botones
+    \emph{Generar espectro}, \emph{Interactive}, \emph{Guardar Datos},
+    \emph{Ajustar isótopo} y rango del eje X.
+  \item[Motor Python (\archivo{moss\_engine.py}).] Programa de línea de comandos
+    con tres subcomandos: \texttt{espectro}, \texttt{interactivo} y
+    \texttt{listar}. Java lo lanza como proceso externo.
+  \item[Nexus.] Biblioteca de física nuclear resonante: un núcleo en C++
+    expuesto a Python mediante SWIG. Calcula los espectros y los ajustes.
+\end{description}
+
+La versión empaquetada (scripts de \archivo{empaquetado/}) incluye Java, Python y
+Nexus, de modo que el usuario final no necesita instalar nada.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Componente & Versión en el equipo de desarrollo \\
+\midrule
+Java (JDK) & 25 (OpenJDK 25.0.4) \\
+Python & 3.13 (Anaconda) \\
+Nexus & 2.0.0 en Linux; 1.2.0 en el script de Windows \\
+Interfaz interactiva & Tkinter + Matplotlib \\
+Empaquetado & PyInstaller + jpackage \\
+\bottomrule
+\end{tabular}
+\caption{Tecnologías principales.}
+\end{table}
+
+%======================================================================
+\section{Estado previo (hasta el 13 de octubre de 2026)}
+
+Antes de la revisión del 14 de octubre, el proyecto ya tenía estas
+características (según el código y las fechas de los archivos):
+
+\begin{itemize}
+  \item \textbf{Motor unificado} (\archivo{moss\_engine.py}): los parámetros se
+    pasan como argumentos de línea de comandos. Sustituyó al sistema antiguo, en
+    el que Java rellenaba una plantilla de script
+    (\archivo{MössbauerSpectrum\_template.py}).
+  \item \textbf{Configuración externa} (\archivo{Configuracion.java} e
+    \archivo{interactive\_moss.properties}): rutas al intérprete, a los scripts y
+    a la carpeta de trabajo, con prioridad propiedad del sistema $>$ variable de
+    entorno $>$ archivo $>$ valor por defecto.
+  \item \textbf{Carpeta de trabajo del usuario}, porque la carpeta de
+    instalación es de solo lectura: \archivo{\textasciitilde/.interactive\_moss}
+    en Linux y \archivo{\%LOCALAPPDATA\%\textbackslash\allowbreak Interactive\_Moss}
+    en Windows.
+  \item \textbf{Ejecución fuera del hilo de la interfaz} (\texttt{SwingWorker}),
+    con mensaje de error que muestra las últimas líneas de salida del motor.
+  \item \textbf{Empaquetado} para Linux (\archivo{.deb}) y Windows
+    (\archivo{.exe}, \archivo{.zip}), generados el 30 de septiembre y el 1 de octubre.
+  \item \textbf{Botón «Ajustar isótopo»} y tabla \archivo{MaterialIsotopo.txt}
+    (13 de octubre): selecciona el isótopo Mössbauer que corresponde al material.
+\end{itemize}
+
+%======================================================================
+\section{Revisión del 14 de octubre: problemas encontrados}
+
+El código compilaba y el motor funcionaba, pero la revisión encontró lo siguiente:
+
+\begin{enumerate}
+  \item \textbf{Sin control de versiones.} No había historial de cambios.
+  \item \textbf{Selector de materiales con entradas no válidas.}
+    \archivo{Materiales.txt} se generaba con \texttt{dir(nx.lib.material)}, que
+    incluye submódulos (\texttt{moessbauer}). Si se elegía uno, el motor fallaba.
+  \item \textbf{El factor de Lamb-Mössbauer no tenía efecto} en el modo
+    \texttt{espectro}: se pasaba a \texttt{nx.Hyperfine}, que lo acepta pero no
+    lo usa. Con $f=0.75$ y $f=0.2$ el espectro era idéntico.
+  \item \textbf{Ángulos del cuadrupolo en unidades incorrectas.} La interfaz
+    mostraba radianes (0 a 3.14), pero Nexus espera grados. Con el
+    slider al máximo, Nexus recibía $3.14^\circ$ en lugar de $180^\circ$.
+  \item \textbf{Ajuste de la ventana interactiva}: se ejecutaba en el hilo de
+    Tkinter (la ventana se congelaba), no capturaba los errores de Nexus y
+    creaba un objeto de capa duplicado.
+  \item \textbf{Cabecera del espectro} con nombre erróneo («Voltaje» en lugar de velocidad).
+  \item \textbf{Diálogo de entrada manual}: truncaba los valores (0.29 se
+    convertía en 0.28) y recortaba sin avisar los valores fuera de rango.
+  \item \textbf{Restos de desarrollo} en \archivo{python/}: scripts antiguos,
+    un cuaderno Jupyter y archivos generados.
+  \item \textbf{Instaladores desactualizados}: \archivo{dist/} es anterior a los
+    cambios del 13 de octubre.
+\end{enumerate}
+
+%======================================================================
+\section{Mejoras realizadas el 14 de octubre}
+
+\subsection{Correcciones}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.2cm}X@{}}
+\toprule
+Cambio & Detalle \\
+\midrule
+Filtro de materiales & \texttt{listar} escribe solo instancias de
+  \texttt{nx.Material}; \archivo{Materiales.txt} regenerado. \\
+Lamb-Mössbauer & Se asigna a \texttt{material.lamb\_moessbauer}. Verificado:
+  mínimo del espectro de Fe 0.40 con $f=0.75$ y 0.64 con $f=0.2$. \\
+Ángulos en grados & Sliders $\alpha,\gamma\in[0,360]^\circ$,
+  $\beta\in[0,180]^\circ$, paso $0.1^\circ$. Con $B=33$\,T y
+  $\beta=90^\circ$ el espectro cambia hasta 0.159; antes, como mucho 0.004. \\
+Ajuste interactivo & En un hilo aparte, consultado con \texttt{after()};
+  errores mostrados; resultado descartado si los datos cambiaron. \\
+Cabecera & \texttt{Velocidad (mm/s), Intensidad}. \\
+Diálogo manual & Redondeo al paso del slider, validación de rango,
+  coma decimal aceptada. \\
+\bottomrule
+\end{tabularx}
+\caption{Correcciones de errores.}
+\end{table}
+
+\subsection{Funciones nuevas}
+
+\paragraph{Rango del eje X.} Un botón del panel principal fija el intervalo de
+velocidades (también asimétrico, por ejemplo $-4$ a $6$\,mm/s). Lo usan
+\emph{Generar espectro} y la ventana \emph{Interactive}, donde el eje X queda fijo.
+
+\paragraph{Controles físicos.} Un botón alterna entre los parámetros de Nexus en
+bruto y unos controles físicos:
+\begin{itemize}
+  \item \textbf{Temperatura} y \textbf{temperatura de Debye} $\theta_D$:
+    \begin{equation*}
+      f(T) = \exp\!\left[-\frac{6E_R}{k_B\theta_D}\left(\frac14
+        + \left(\frac{T}{\theta_D}\right)^{2}\int_0^{\theta_D/T}\frac{x\,dx}{e^x-1}\right)\right],
+      \qquad E_R=\frac{E_\gamma^2}{2Mc^2}.
+    \end{equation*}
+    También se calcula el desplazamiento Doppler de segundo orden, que se suma
+    al isomer shift referido a 300\,K.
+  \item \textbf{Campo interno} $B_\text{int}(T)=B_\text{hf}(0)\,m(T)$, donde
+    $m$ es la imanación reducida de campo medio (función de Brillouin con el
+    spin $S$ y la temperatura de orden $T_c$/$T_N$).
+  \item \textbf{Campo externo} con su dirección respecto al haz. Se resta del
+    interno en materiales ferro/ferrimagnéticos y se suma en cuadratura en los
+    antiferromagnéticos. Cuando orienta la muestra, el sitio deja de ser isotrópico.
+\end{itemize}
+$\theta_D$ se obtiene invirtiendo el $f$ que trae Nexus a 300\,K, de modo que
+los dos modos coinciden a temperatura ambiente. Las propiedades magnéticas
+están en \archivo{MagnetismoMateriales.txt}, que se edita a mano. El diálogo
+\emph{Set HF (Manual)} pide la temperatura y el campo externo cuando están
+activos los controles físicos.
+
+\subsection{Organización del proyecto}
+\begin{itemize}
+  \item Repositorio git con \archivo{.gitignore} (excluye \archivo{build/},
+    \archivo{dist/}, \archivo{target/} y los archivos que genera el motor).
+  \item Copia de seguridad en \archivo{Interactive\_Moss\_backup\_2026-10-14}.
+  \item Eliminados los restos de desarrollo de \archivo{python/}.
+  \item Los scripts de empaquetado incluyen los nuevos archivos de datos
+    (el de Windows conserva sus finales de línea CRLF).
+\end{itemize}
+
+\subsection{Historial de commits}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Commit & Hora & Descripción \\
+\midrule
+\commit{71a8df9} & 20:42 & Estado inicial (incluye las correcciones y el rango del eje X) \\
+\commit{07bd258} & 20:45 & Elimina restos de desarrollo de la carpeta \archivo{python} \\
+\commit{abc6654} & 21:09 & Controles físicos \\
+\commit{8c8cfbc} & 21:09 & Diálogo «Set HF (Manual)» según el modo \\
+\bottomrule
+\end{tabular}
+\caption{Commits del 14 de octubre de 2026.}
+\end{table}
+
+%======================================================================
+\section{Verificación}
+
+Todas las pruebas se hicieron en el equipo de desarrollo. Las de la interfaz se
+ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes Swing reales.
+
+\begin{itemize}
+  \item \textbf{Compilación} con \texttt{javac --release 25} sin errores, también
+    en el estado intermedio entre los dos últimos commits.
+  \item \textbf{Fórmulas físicas}: las implementaciones Java de $f(T)$ y del
+    Doppler de segundo orden coinciden con \texttt{nexus.theory} con diferencias
+    menores que $10^{-7}$ (tres valores de $\theta_D$ y seis temperaturas).
+    Brillouin: $m(0.9\,T_c)=0.525$ con $S=1/2$, como en los valores conocidos.
+  \item \textbf{Espectros}: el espectro generado desde la interfaz en modo
+    físico (Fe, 300\,K, 5\,T paralelos al haz) coincide con una llamada directa
+    al motor (diferencia máxima de 0.0014, por el redondeo del campo) y
+    muestra cuatro líneas, como corresponde a la geometría longitudinal.
+  \item \textbf{Ventana interactiva}: el ajuste termina en 1.4\,s con la ventana
+    respondiendo; el eje X se mantiene fijo al mover los sliders.
+  \item \textbf{Diálogo manual}: valores aplicados en los dos modos, redondeo
+    correcto y rechazo de valores fuera de rango sin aplicar nada.
+\end{itemize}
+
+%======================================================================
+\section{Estado actual y limitaciones}
+
+\begin{itemize}
+  \item \textbf{Instaladores}: \archivo{dist/} contiene versiones del 30 de
+    septiembre y del 1 de octubre, sin ninguna de las mejoras. Hay que volver
+    a generarlos.
+  \item \textbf{Windows y Nexus 1.2.0}: el script de Windows genera los datos con
+    \texttt{listar}, que ahora usa \texttt{nexus.theory.LambMoessbauerDebye}.
+    No se ha comprobado que esa función exista en Nexus 1.2.0.
+  \item \textbf{Modelos aproximados}: campo medio (Fe a 300\,K da 33.7\,T frente
+    a 33.0\,T medidos), un único sitio por material (la magnetita real tiene dos),
+    modelo spin-flop simple para antiferromagnéticos y sin campo inducido en
+    paramagnéticos.
+  \item \textbf{Ventana Interactive}: no tiene controles físicos; usa sus sliders propios.
+  \item \textbf{Sin pruebas automáticas}: las verificaciones fueron manuales o
+    con scripts temporales.
+  \item \textbf{Detalles menores}: \archivo{pom.xml} mínimo (el build real son los
+    scripts), variables con nombre \texttt{voltajes} en
+    \archivo{SpectrumPanel.java}, y el isótopo por defecto al arrancar (Dy161)
+    no corresponde al material por defecto (Ag).
+\end{itemize}
+
+%======================================================================
+\section{Recomendaciones}
+
+\begin{enumerate}
+  \item Volver a generar los instaladores de Linux y Windows y probarlos en
+    equipos limpios, comprobando \texttt{listar} con Nexus 1.2.0.
+  \item Añadir pruebas automáticas: las fórmulas de \archivo{FisicaMossbauer}
+    comparadas con \texttt{nexus.theory}, y el motor con espectros de referencia.
+  \item Revisar y ampliar \archivo{MagnetismoMateriales.txt} con valores
+    bibliográficos, y considerar materiales con varios sitios.
+  \item Valorar los controles físicos en la ventana interactiva.
+  \item Al arrancar, seleccionar automáticamente el isótopo del material.
+\end{enumerate}
+
+\end{document}

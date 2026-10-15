@@ -1,0 +1,858 @@
+% Guía técnica de Interactive_Moss
+% Compilar con LuaLaTeX (usa fontspec, polyglossia y TikZ):
+%   lualatex guia_tecnica.tex   (dos veces, para el índice y las referencias)
+\documentclass[10pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{spanish}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}[Scale=0.85]
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{fancyvrb} % bloques de texto con caracteres Unicode (├──, →)
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+\usepackage[colorlinks,linkcolor=teal!70!black,urlcolor=teal!70!black]{hyperref}
+\usepackage{fancyhdr}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\tolerance=3000 % las líneas con nombres de código largos se espacian en vez de desbordar
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Interactive\_Moss — Guía técnica}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+
+% Colores y estilos de código
+\definecolor{fondo}{HTML}{F6F8FA}
+\definecolor{clave}{HTML}{8250DF}
+\definecolor{comentario}{HTML}{6A737D}
+\definecolor{cadena}{HTML}{0A6E31}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{fondo},
+  keywordstyle=\color{clave}\bfseries,
+  commentstyle=\color{comentario}\itshape,
+  stringstyle=\color{cadena},
+  frame=single, rulecolor=\color{black!15},
+  breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=6pt, belowskip=6pt,
+  % Guion ASCII (listings pondría un signo menos y los comandos copiados del PDF fallarían)
+  literate={-}{{\char45}}1,
+}
+
+% Monoespaciado que puede partirse después de "_" (nombres de archivo y clase largos)
+\newcommand{\partible}[1]{\begingroup\def\_{\textunderscore\allowbreak}#1\endgroup}
+\newcommand{\archivo}[1]{\texttt{\partible{#1}}}
+\newcommand{\clase}[1]{\texttt{\textcolor{teal!60!black}{\partible{#1}}}}
+\newcommand{\ruta}[1]{\nolinkurl{#1}}
+
+\newtcolorbox{nota}[1][Nota]{colback=teal!4,colframe=teal!50!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+\newtcolorbox{cuidado}[1][Cuidado]{colback=orange!5,colframe=orange!70!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+
+\title{\textbf{Interactive\_Moss}\\[6pt]
+  \Large Guía técnica del código\\[4pt]
+  \normalsize Arquitectura, comunicación Java–Python–C++, APIs, modificaciones y cambios manuales}
+\author{Estado del repositorio en el commit \texttt{8c8cfbc}}
+\date{14 de octubre de 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{nota}[Cómo usar esta guía]
+La guía describe el programa tal como está en el commit \texttt{8c8cfbc}
+(14 de octubre de 2026). Las secciones~\ref{sec:arquitectura}
+a~\ref{sec:empaquetado} explican cómo está construido; la
+sección~\ref{sec:modificaciones} recoge los cambios hechos; la
+sección~\ref{sec:recetas} da recetas paso a paso para cambios manuales
+frecuentes. Las referencias del tipo \archivo{Archivo.java:120} indican
+archivo y línea en ese commit; si el código cambia, búscalas por el nombre del
+método.
+\end{nota}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Visión general}
+
+Interactive\_Moss simula espectros de transmisión Mössbauer. El usuario elige un
+material de la biblioteca de Nexus, un isótopo resonante y los parámetros
+hiperfinos; el programa calcula el espectro y lo dibuja. Hay dos formas de trabajar:
+
+\begin{itemize}
+  \item \textbf{Ventana principal (Java Swing)}: cálculo de un espectro ideal con
+    el botón \emph{Generar espectro}, guardado del resultado y, desde el 14 de
+    octubre, controles físicos (temperatura, cristal, campo externo).
+  \item \textbf{Ventana interactiva (Python Tkinter)}: se abre con el botón
+    \emph{Interactive}. Recalcula el espectro al mover cada slider, añade efectos
+    experimentales (ruido de Poisson, fondo, deriva, no linealidad del
+    transductor\ldots) y permite ajustar los parámetros con Nexus.
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Capa & Lenguaje / tecnología & Archivos \\
+\midrule
+Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (13 clases) \\
+Motor de cálculo & Python 3.13, argparse, NumPy & \archivo{python/moss\_engine.py} \\
+Ventana interactiva & Python, Tkinter, Matplotlib & \archivo{python/InteractiveSpectrum.py} \\
+Física nuclear & Nexus 2.0.0 (C++ con enlace SWIG) & paquete \texttt{nexus} de Anaconda \\
+Empaquetado & Bash/PowerShell, PyInstaller, jpackage & \archivo{empaquetado/} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Arquitectura}
+\label{sec:arquitectura}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9, transform shape,
+  caja/.style={draw, rounded corners=3pt, align=center, font=\small,
+               minimum width=3.4cm, minimum height=1.0cm, fill=white},
+  datos/.style={draw, dashed, align=center, font=\scriptsize, fill=white,
+               minimum width=3.0cm, minimum height=0.8cm},
+  flecha/.style={-{Stealth[length=2.5mm]}, thick},
+  etq/.style={font=\scriptsize, align=center, fill=white, inner sep=1pt},
+  node distance=1.0cm and 1.6cm]
+
+\node[caja, fill=blue!6] (java) {\textbf{Interfaz Java}\\Swing (EDT + SwingWorker)};
+\node[caja, fill=green!6, right=3.2cm of java] (motor) {\textbf{moss\_engine.py}\\CLI (argparse)};
+\node[caja, fill=green!6, below=1.4cm of motor] (inter) {\textbf{InteractiveSpectrum.py}\\Tkinter + Matplotlib};
+\node[caja, fill=orange!8, right=1.4cm of motor] (nexus) {\textbf{nexus} (Python)\\\texttt{cnexus.py} (SWIG)};
+\node[caja, fill=orange!15, below=1.4cm of nexus] (cpp) {\textbf{\_cnexus.so}\\núcleo C++\\ceres, glog, LAPACK};
+\node[datos, below=1.4cm of java] (txt) {Archivos de datos\\Materiales.txt, \ldots};
+\node[datos, below=0.5cm of txt] (esp) {Spectrum.txt\\(carpeta de trabajo)};
+
+\draw[flecha] (java) -- node[etq, above]{ProcessBuilder\\argumentos CLI} (motor);
+\draw[flecha] (motor) -- node[etq, right]{import\\(subcomando\\interactivo)} (inter);
+\draw[flecha] (motor) -- (nexus);
+\draw[flecha] (inter) -- (nexus);
+\draw[flecha] (nexus) -- node[etq, right]{llamadas\\nativas} (cpp);
+\draw[flecha] (txt) -- node[etq, left]{lectura\\al arrancar} (java);
+\draw[flecha] (motor.south west) to[bend right=12] node[etq, pos=0.35, below]{escribe} (esp.east);
+\draw[flecha] (esp.west) to[bend left=40] node[etq, left]{lee} (java.west);
+\draw[flecha, dotted] (motor.north) to[bend right=25] node[etq, above]{\texttt{listar} genera} (java.north east);
+\end{tikzpicture}
+\caption{Componentes y comunicación. Java solo habla con Python mediante
+procesos y archivos; Python habla con el núcleo C++ mediante el enlace SWIG de Nexus.}
+\label{fig:arquitectura}
+\end{figure}
+
+Principios de diseño que conviene mantener:
+
+\begin{enumerate}
+  \item \textbf{Java no importa nada de Python ni de Nexus.} Toda la física
+    pasa por el proceso \texttt{moss\_engine}. La excepción son las fórmulas de
+    \clase{FisicaMossbauer} (sección~\ref{sec:fisica}), duplicadas en Java para
+    mostrar resultados al instante, y verificadas contra \texttt{nexus.theory}.
+  \item \textbf{Un único punto de entrada en Python}, \archivo{moss\_engine.py},
+    para que el empaquetado con PyInstaller produzca un solo ejecutable.
+  \item \textbf{Los parámetros viajan como argumentos}, no editando scripts:
+    el motor empaquetado es de solo lectura.
+  \item \textbf{Los resultados se escriben en la carpeta de trabajo del usuario},
+    nunca en la de instalación.
+\end{enumerate}
+
+%======================================================================
+\section{Estructura del repositorio}
+
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+Interactive_Moss/
+├── pom.xml                       Maven mínimo (NetBeans); el build real está en empaquetado/
+├── interactive_moss.properties   configuración de desarrollo (rutas)
+├── .gitignore
+├── src/main/java/com/mycompany/interactive_moss/
+│   ├── Interactive_Moss.java     main(): ventana, botones y conexiones
+│   └── Python_Scripts/           (paquete; el nombre es histórico, todo es Java)
+│       ├── Configuracion.java        rutas: motor, scripts, carpeta de trabajo
+│       ├── EjecutarPython.java       lanza procesos y recoge la salida
+│       ├── ModificarScript_Py.java   comando "espectro" (botón Generar)
+│       ├── EjecutarInteractivo.java  comando "interactivo"
+│       ├── Material_Selector.java    combo de materiales + tabla material→isótopo
+│       ├── Isotope_Selector.java     combo de isótopos
+│       ├── HyperfineParameter.java   panel de parámetros, cambio de modo, diálogo manual
+│       ├── ControlesFisicos.java     panel de controles físicos
+│       ├── FisicaMossbauer.java      fórmulas: Debye, Doppler 2º orden, Brillouin
+│       ├── RangoVelocidad.java       rango del eje X y su diálogo
+│       ├── SpectrumPanel.java        gráfica del espectro (Java2D)
+│       └── TxT_Reader.java           lectura de archivos de texto
+├── python/
+│   ├── moss_engine.py            motor: espectro / interactivo / listar
+│   ├── InteractiveSpectrum.py    ventana interactiva (se importa desde el motor)
+│   ├── Materiales.txt            generado por "listar"
+│   ├── Isotopos.txt              generado por "listar"
+│   ├── MaterialIsotopo.txt       generado por "listar"
+│   ├── DatosIsotopos.txt         generado por "listar"
+│   ├── DebyeMateriales.txt       generado por "listar"
+│   └── MagnetismoMateriales.txt  ESCRITO A MANO
+├── empaquetado/
+│   ├── build_linux.sh            app-image / .deb / .rpm
+│   └── build_windows.ps1         app-image (.zip) / .exe / .msi   (finales de línea CRLF)
+└── docs/                         este documento y el informe técnico
+\end{Verbatim}
+
+Carpetas no versionadas (en \archivo{.gitignore}): \archivo{build/} (entorno
+virtual del motor, PyInstaller, clases compiladas), \archivo{dist/}
+(instaladores) y \archivo{target/} (Maven).
+
+%======================================================================
+\section{Comunicación entre Java, Python y C++}
+\label{sec:comunicacion}
+
+\subsection{Java → Python: procesos externos}
+
+Java lanza el motor con \texttt{ProcessBuilder}. El flujo completo del botón
+\emph{Generar espectro} es:
+
+\begin{enumerate}
+  \item \archivo{Interactive\_Moss.java} lee los valores de los paneles y los pasa
+    a un objeto \clase{ModificarScript\_Py} con sus setters.
+  \item Un \texttt{SwingWorker} llama a \texttt{ModificarScript\_Py.run(ruta)} fuera
+    del hilo de eventos de Swing (EDT), para que la ventana no se congele.
+  \item \texttt{run} pide el comando base a \texttt{Configuracion.comandoMotor()}
+    y le añade el subcomando y los argumentos.
+  \item \texttt{EjecutarPython.ejecutar} arranca el proceso en la carpeta de
+    trabajo, une \texttt{stderr} con \texttt{stdout}, copia cada línea a la consola
+    y guarda las 15 últimas.
+  \item Si el código de salida no es 0, lanza una \texttt{IOException} con esas
+    15 líneas; \texttt{done()} del \texttt{SwingWorker} la muestra en un diálogo.
+  \item Si todo va bien, \texttt{SpectrumPanel.actualizarDesdeArchivo} relee
+    \archivo{Spectrum.txt} y repinta la gráfica.
+\end{enumerate}
+
+\textbf{Comando base} (\texttt{Configuracion.comandoMotor}, por orden de prioridad):
+\begin{enumerate}
+  \item \texttt{moss.motor} / \texttt{MOSS\_MOTOR}: un ejecutable indicado a mano.
+  \item El ejecutable empaquetado \archivo{motor/moss\_engine} (o \archivo{.exe})
+    junto al \archivo{.jar}.
+  \item En desarrollo: \texttt{<python> -u <scripts>/moss\_engine.py}. La opción
+    \texttt{-u} desactiva el búfer de salida para ver los mensajes en tiempo real.
+\end{enumerate}
+
+\textbf{Ejemplo real} del comando que construye el botón \emph{Generar}:
+\begin{lstlisting}[language=bash]
+~/anaconda3/bin/python -u python/moss_engine.py espectro \
+  --material Fe --isotopo Fe57 \
+  --campo-magnetico 28.7 --campo-theta 0.0 \
+  --isomer-shift 0.0 --cuadrupolo 0.8 \
+  --cuadrupolo-alpha 0.0 --cuadrupolo-beta 0.0 --cuadrupolo-gamma 0.0 \
+  --cuadrupolo-asimetria 0.0 --ensanchamiento 1.0 --lamb-moessbauer 0.796 \
+  --velocidad-min=-10.0 --velocidad-max=10.0 \
+  --salida ~/.interactive_moss/Spectrum.txt
+# --isotropico se añade solo si la casilla está marcada (y no hay campo que oriente)
+\end{lstlisting}
+
+\begin{cuidado}[Detalles del paso de argumentos]
+\begin{itemize}
+  \item Los números se convierten con \texttt{Double.toString}, que usa siempre
+    punto decimal, aunque el sistema esté en español. \textbf{No uses}
+    \texttt{String.format} para argumentos: con la configuración regional
+    española escribe \texttt{0,796} y el motor fallaría.
+  \item Los valores que pueden ser negativos se pasan con \texttt{=}
+    (\texttt{--velocidad-min=-10.0}): sin él, argparse interpreta
+    \texttt{-10.0} como una opción.
+  \item En Python, \archivo{moss\_engine.py} fija \texttt{LC\_ALL=C} y
+    \texttt{LC\_NUMERIC=C} antes de importar nada, por la misma razón.
+\end{itemize}
+\end{cuidado}
+
+El botón \emph{Interactive} sigue el mismo camino con
+\clase{EjecutarInteractivo}; el proceso no termina hasta que se cierra la
+ventana Tkinter, por eso también va en un \texttt{SwingWorker}.
+
+\subsection{Intercambio por archivos}
+
+Java y Python no comparten memoria: todo dato que va de Python a Java pasa por un archivo.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Archivo & Quién lo escribe & Formato y uso \\
+\midrule
+\archivo{Spectrum.txt} & \texttt{espectro} & Primera línea de cabecera
+  (\texttt{Velocidad (mm/s), Intensidad}); después \texttt{velocidad intensidad}
+  separados por espacios. \clase{SpectrumPanel} salta la primera línea y las no numéricas. \\
+\archivo{Materiales.txt} & \texttt{listar} & Lista estilo Python
+  \texttt{['Ag', 'Al', \ldots]} (una línea). Solo instancias de \texttt{nx.Material}. \\
+\archivo{Isotopos.txt} & \texttt{listar} & Igual, con \texttt{dir(nx.lib.moessbauer)};
+  el selector filtra \texttt{\_\_*}, \texttt{clib}, \texttt{none}, \ldots \\
+\archivo{MaterialIsotopo.txt} & \texttt{listar} & \texttt{material=isótopo}. Usado por
+  \emph{Ajustar isótopo}. \\
+\archivo{DatosIsotopos.txt} & \texttt{listar} & \texttt{isótopo=energía\_eV;masa\_u}
+  (p.\,ej. \texttt{Fe57=14412.497;56.9353933}). \\
+\archivo{DebyeMateriales.txt} & \texttt{listar} & \texttt{material=θ\_D} en K
+  (p.\,ej. \texttt{Fe=435.4}). \\
+\archivo{MagnetismoMateriales.txt} & a mano & \texttt{material=S;T\_orden;B\_hf(0K);tipo},
+  líneas \texttt{\#} = comentarios (sección~\ref{sec:fisica}). \\
+\archivo{interactivo.log} & ventana interactiva & Registro de la sesión interactiva. \\
+\archivo{fit\_id\_*.txt} & Nexus (ajuste) & Informes del ajuste; Nexus los escribe en el directorio actual. \\
+\bottomrule
+\end{tabularx}
+\caption{Archivos de intercambio. Los cuatro primeros de datos y los dos de Debye/isótopos
+están en la carpeta de scripts; \archivo{Spectrum.txt}, el log y los \archivo{fit\_id}
+en la carpeta de trabajo.}
+\end{table}
+
+\subsection{Python → C++: la biblioteca Nexus}
+
+Nexus es un paquete Python cuyo cálculo está en C++:
+
+\begin{itemize}
+  \item \archivo{nexus/clib/\_cnexus.cpython-313-x86\_64-linux-gnu.so}: biblioteca
+    nativa (unos 6.9\,MB), enlazada con Ceres Solver y glog (ajuste no lineal),
+    SuiteSparse, LAPACK/BLAS y OpenMP.
+  \item \archivo{nexus/clib/cnexus.py}: capa generada por \textbf{SWIG 4.0.2} que
+    envuelve cada clase C++ en una clase Python. Por eso los objetos tienen
+    atributos como \texttt{this} y \texttt{thisown}.
+  \item \archivo{nexus/lib/material.py} y \archivo{lib/moessbauer.py}: bibliotecas
+    de materiales e isótopos (objetos ya creados). El motor los obtiene por
+    nombre con \texttt{getattr(nx.lib.material, nombre)}.
+  \item \archivo{nexus/theory.py}: funciones Python puras (Debye, Doppler, etc.).
+\end{itemize}
+
+Ni Java ni nuestro código Python llaman al C++ directamente: todo pasa por los
+objetos SWIG de Nexus. Cuando se llama a \texttt{Calculate()} o a
+\texttt{Fit.Evaluate()}, el cálculo se ejecuta en C++ y el resultado vuelve como
+lista o array de NumPy.
+
+\subsection{Concurrencia}
+
+\begin{description}
+  \item[Java.] Todo lo que toca componentes Swing va en el EDT. Los procesos
+    externos se esperan en \texttt{SwingWorker.doInBackground()}, y la
+    actualización de la interfaz va en \texttt{done()}. Mientras se genera, el
+    botón queda desactivado («Generando\ldots»).
+  \item[Python (ventana interactiva).] Tkinter solo puede usarse desde el hilo
+    principal. El ajuste (\texttt{realizar\_ajuste}) prepara los objetos en el hilo
+    principal, ejecuta \texttt{fit.Evaluate()} en un \texttt{threading.Thread} y
+    consulta el resultado cada 100\,ms con \texttt{ventana.after}. Si mientras
+    tanto se movió un slider (cambió \texttt{current\_velocity}), el resultado se descarta.
+\end{description}
+
+%======================================================================
+\section{Referencia de la API}
+
+\subsection{Interfaz de línea de comandos del motor}
+\label{sec:cli}
+
+\subsubsection*{\texttt{moss\_engine espectro}}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{8.4cm}@{}}
+\toprule
+Opción & Defecto & Significado (y parámetro de Nexus) \\
+\midrule
+\endhead
+\texttt{--material} & obligat. & Nombre en \texttt{nx.lib.material} \\
+\texttt{--isotopo} & obligat. & Nombre en \texttt{nx.lib.moessbauer} \\
+\texttt{--campo-magnetico} & 0 & T → \texttt{Hyperfine.magnetic\_field} \\
+\texttt{--campo-theta} & 0 & Grados respecto al haz → \texttt{magnetic\_theta} \\
+\texttt{--isotropico} & no & Bandera → \texttt{isotropic=True} \\
+\texttt{--isomer-shift} & 0 & mm/s → \texttt{isomer} \\
+\texttt{--cuadrupolo} & 0 & mm/s → \texttt{quadrupole} \\
+\texttt{--cuadrupolo-alpha}, \texttt{-beta}, \texttt{-gamma} & 0 & Grados (ZYZ) → \texttt{quadrupole\_alpha/beta/gamma} \\
+\texttt{--cuadrupolo-asimetria} & 0 & $\eta$ → \texttt{quadrupole\_asymmetry} \\
+\texttt{--ensanchamiento} & 1.0 & Factor $\geq 1$ → \texttt{broadening} \\
+\texttt{--lamb-moessbauer} & 0.75 & → \texttt{material.lamb\_moessbauer} \\
+\texttt{--espesor} & 5000 & nm → \texttt{Layer.thickness} \\
+\texttt{--velocidad-min / -max} & $-10$ / 10 & mm/s; debe cumplirse mín $<$ máx \\
+\texttt{--canales} & 512 & Puntos del espectro \\
+\texttt{--salida} & \footnotesize Spectrum.txt & Archivo de salida \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{\texttt{moss\_engine interactivo MATERIAL ISOTOPO [--velocidad-min= --velocidad-max=]}}
+Reescribe \texttt{sys.argv} como \texttt{[prog, material, isótopo, vmin, vmax]} e
+importa \archivo{InteractiveSpectrum.py}, que lee esos valores y arranca la
+ventana al importarse.
+
+\subsubsection*{\texttt{moss\_engine listar [--carpeta DIR]}}
+Escribe en \texttt{DIR} los cinco archivos de datos generados (tabla anterior).
+La temperatura de Debye se obtiene resolviendo con \texttt{scipy.optimize.brentq}
+\[ f_\text{Debye}(300\,\text{K}, \theta_D) = f_\text{Nexus} \]
+en $\theta_D\in[5, 5000]$\,K. Los materiales sin $f$ en Nexus (o con $f=0$) no
+tienen línea, y Java usa 300\,K.
+
+\subsection{Objetos de Nexus usados}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{6.0cm}X@{}}
+\toprule
+Objeto / función & Uso en el proyecto \\
+\midrule
+\texttt{nx.Material.Template(m)} & Copia editable de un material de biblioteca \\
+\texttt{nx.Hyperfine(\ldots)} & Sitio hiperfino; sus atributos son \texttt{Var} (con \texttt{.fit}) \\
+\texttt{material.hyperfine\_sites} & Lista de sitios (con \texttt{weight}) \\
+\texttt{nx.Layer(material, thickness)} & Capa de muestra \\
+\texttt{nx.Sample(layers=[\ldots])} & Muestra (existe en Nexus 1.2 y 2.0) \\
+\texttt{nx.Beam(polarization=0)} & Haz no polarizado \\
+\texttt{nx.Experiment(beam, objects, isotope)} & Experimento completo \\
+\texttt{nx.MoessbauerSpectrum(\ldots)\allowbreak.Calculate()} & Espectro de transmisión \\
+\texttt{nx.Fit(measurements=[\ldots])\allowbreak.Evaluate()} & Ajuste (Ceres); \texttt{spectrum.result} tiene la curva \\
+\texttt{nexus.theory.\allowbreak LambMoessbauerDebye} & $f$ en el modelo de Debye (en \texttt{listar}) \\
+\texttt{nexus.theory.\allowbreak SecondOrderDopplerDebyeVelocity} & Referencia para validar la versión Java \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{cuidado}[Peculiaridades de Nexus]
+\begin{itemize}
+  \item El isomer shift se pasa como \texttt{isomer=}, no \texttt{isomer\_shift=}.
+  \item \texttt{nx.Hyperfine} acepta \texttt{lamb\_moessbauer=} \emph{sin error y
+    sin efecto}: el factor debe ponerse en el material.
+  \item Todos los ángulos van en \textbf{grados}.
+  \item \texttt{broadening} debe ser $\geq 1$.
+  \item Al ajustar, Nexus avisa «Fit model does not depend on N fit parameters»
+    si un parámetro liberado no influye (por ejemplo, el campo magnético con
+    valor inicial 0). No es un error.
+\end{itemize}
+\end{cuidado}
+
+\subsection{Clases Java}
+
+\subsubsection*{\clase{Interactive\_Moss} (\archivo{Interactive\_Moss.java})}
+Solo tiene \texttt{main}. Crea los selectores, el panel de parámetros y la
+gráfica; define los cinco botones con lambdas; conecta los selectores con
+\texttt{parameterH} (líneas 35--36: \texttt{alCambiar(parameterH::setMaterial)})
+y monta la ventana (1000$\times$750 o menos, según la pantalla).
+
+\subsubsection*{\clase{Configuracion}}
+\begin{itemize}
+  \item \texttt{comandoMotor()}: comando base para lanzar el motor.
+  \item \texttt{python()}: intérprete (\texttt{moss.python}, por defecto \texttt{python3}).
+  \item \texttt{carpetaScripts()} / \texttt{archivo(nombre)}: carpeta de datos
+    (\texttt{moss.scripts}, o \archivo{python/} junto al \archivo{.jar}, o
+    \archivo{./python}).
+  \item \texttt{carpetaTrabajo()} / \texttt{archivoTrabajo(nombre)}: carpeta de
+    resultados (\texttt{moss.trabajo}, o \ruta{~/.interactive_moss}, o
+    \texttt{\%LOCALAPPDATA\%\textbackslash Interactive\_Moss}). La crea si no existe.
+\end{itemize}
+Cada valor se busca en: propiedad \texttt{-D} $\rightarrow$ variable de entorno
+$\rightarrow$ \archivo{interactive\_moss.properties} del \emph{directorio actual}
+$\rightarrow$ valor por defecto.
+
+\subsubsection*{\clase{EjecutarPython} (paquete)}
+\texttt{ejecutar(List<String> comando)} y \texttt{esperar(Process)}, descritas en la
+sección~\ref{sec:comunicacion}.
+
+\subsubsection*{\clase{ModificarScript\_Py}}
+Setters de todos los parámetros (\texttt{setMagneticField}, \texttt{setMagneticTheta},
+\texttt{setIsotropic}, \ldots, \texttt{setVelocidades(min,max)}) y
+\texttt{run(rutaSalida)}, que construye y ejecuta el comando \texttt{espectro}.
+El nombre es histórico: ya no modifica ningún script.
+
+\subsubsection*{\clase{EjecutarInteractivo}}
+\texttt{run(material, isotopo, vmin, vmax)}: bloquea hasta que se cierra la ventana interactiva.
+
+\subsubsection*{\clase{Material\_Selector} y \clase{Isotope\_Selector}}
+\begin{itemize}
+  \item \texttt{crearPanelMaterial()} / \texttt{crearPanelIsotopo()}: leen la lista y crean el combo.
+  \item \texttt{alCambiar(Consumer<String>)}: registra un oyente y lo llama de
+    inmediato con la selección actual.
+  \item \texttt{getMaterialSeleccionado()}, \texttt{getIsotopoSeleccionado()},
+    \texttt{setIsotopoSeleccionado(nombre)}.
+  \item \texttt{getIsotopoDelMaterial(material)} y \texttt{hayTablaIsotopos()}
+    (de \archivo{MaterialIsotopo.txt}).
+\end{itemize}
+
+\subsubsection*{\clase{HyperfineParameter}}
+Panel «Parámetros Hiperfinos». Contiene:
+\begin{itemize}
+  \item Fila de botones: \emph{Set HF (Manual)} y el de cambio de modo.
+  \item \texttt{zonaModo}: muestra \texttt{panelNexus} (campo magnético y
+    Lamb-Mössbauer) o \texttt{panelFisico} (de \clase{ControlesFisicos}).
+    \texttt{cambiarModo()} sustituye el contenido y llama a \texttt{revalidate()}
+    para que la ventana se reajuste.
+  \item Sliders comunes: isomer shift, cuadrupolo, $\alpha,\beta,\gamma$, $\eta$, broadening.
+  \item Casilla «Isotrópico», que se desactiva si el campo externo orienta la muestra.
+\end{itemize}
+Los sliders son enteros: el valor real es \texttt{slider / divisor}.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Slider & Rango del slider & Divisor & Rango real \\
+\midrule
+Campo magnético & 0–55 & 1 & 0–55 T \\
+Isomer shift & $-100$–200 & 100 & $-1$–2 mm/s \\
+Quadrupole & 0–400 & 100 & 0–4 mm/s \\
+$\alpha$, $\gamma$ / $\beta$ & 0–3600 / 0–1800 & 10 & 0–360° / 0–180° \\
+Asimetría & 0–100 & 100 & 0–1 \\
+Broadening & 100–500 & 100 & 1–5 \\
+Lamb-Mössbauer & 0–100 & 100 & 0–1 \\
+Temperatura (físico) & 1–1500 & 1 & 1–1500 K \\
+Campo externo (físico) & 0–150 & 10 & 0–15 T \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Getters} (lo que se envía al motor):
+\begin{itemize}
+  \item \texttt{getMagneticField()}: slider o \texttt{fisicos.getCampoEfectivo()}.
+  \item \texttt{getLambMoessbauer()}: slider o Debye (si falta el isótopo, el slider).
+  \item \texttt{getIsotropic()}: casilla, salvo en modo físico con muestra orientada (\texttt{false}).
+  \item \texttt{getMagneticTheta()}: 0° en modo Nexus; 0° o 90° en modo físico orientado.
+  \item \texttt{getIsomerShift()}: slider más la corrección Doppler de 2º orden en modo físico.
+\end{itemize}
+
+El diálogo manual (\texttt{mostrarDialogoSetHF}) usa una lista de
+\texttt{EntradaManual(etiqueta, slider, divisor)}: para añadir un campo basta con
+añadir una entrada. Valida todos los valores antes de aplicar ninguno.
+
+\subsubsection*{\clase{ControlesFisicos}}
+Panel «Muestra y entorno». Carga al construirse \archivo{DatosIsotopos.txt},
+\archivo{DebyeMateriales.txt} y \archivo{MagnetismoMateriales.txt}. Métodos públicos:
+\texttt{crearPanel()}, \texttt{setMaterial()}, \texttt{setIsotopo()},
+\texttt{setAlCambiar(Runnable)}, \texttt{getTemperatura()}, \texttt{getCampoExterno()},
+\texttt{getLambMoessbauer()}, \texttt{getCorreccionIsomerShift()},
+\texttt{getCampoInterno()}, \texttt{getCampoEfectivo()}, \texttt{isOrientado()},
+\texttt{getCampoTheta()}. Al cambiar de material, rellena los campos del cristal
+con los valores de las tablas (editables). Un campo con valor no válido se
+pone en rojo y se mantiene el último valor válido.
+
+\subsubsection*{\clase{FisicaMossbauer}}
+Métodos estáticos \texttt{lambMoessbauer(T, θD, E, M)},
+\texttt{dopplerSegundoOrden(T, θD, M)} e \texttt{imanacionReducida(T, Tc, S)}
+(sección~\ref{sec:fisica}).
+
+\subsubsection*{\clase{RangoVelocidad}, \clase{SpectrumPanel}, \clase{TxT\_Reader}}
+\begin{itemize}
+  \item \clase{RangoVelocidad}: guarda el mínimo y el máximo (por defecto $\pm10$\,mm/s);
+    \texttt{mostrarDialogo()} los pide y valida.
+  \item \clase{SpectrumPanel}: \texttt{JPanel} que dibuja la curva con Java2D;
+    \texttt{cargarDesdeArchivo()} y \texttt{actualizarDesdeArchivo()}. Las variables
+    \texttt{voltajes} contienen velocidades (nombre histórico).
+  \item \clase{TxT\_Reader}: \texttt{ArxiV()} devuelve las líneas de un archivo; si
+    falla, avisa por consola y devuelve una lista vacía.
+\end{itemize}
+
+\subsection{Módulos Python}
+
+\subsubsection*{\archivo{moss\_engine.py}}
+\texttt{comando\_espectro(args)}, \texttt{comando\_interactivo(args)},
+\texttt{comando\_listar(args)} y \texttt{main()} (definición de argparse). Importa
+Nexus dentro de cada función, para que \texttt{--help} sea rápido.
+
+\subsubsection*{\archivo{InteractiveSpectrum.py}}
+Script que se ejecuta al importarse (no es una biblioteca):
+\begin{itemize}
+  \item \texttt{calcular\_espectro(params)}: espectro ideal con Nexus (con una
+    distribución gaussiana del cuadrupolo de 5 sitios si \texttt{qs\_sigma}$>0.001$),
+    más los efectos experimentales en este orden: no linealidad
+    ($v' = v + c\,v^3$), eficiencia por canal, deriva sinusoidal, efecto
+    geométrico ($1-g\,v'^2$), cuentas de Poisson con fondo y ruido gaussiano.
+    Semilla fija (42), por lo que mover un slider no cambia el ruido.
+  \item \texttt{actualizar\_espectro()}: lee todos los sliders y redibuja (solo el eje Y se reescala).
+  \item \texttt{guardar\_espectro()}: guarda velocidad, transmisión y, si existe, el ajuste.
+  \item \texttt{realizar\_ajuste()}: libera \texttt{isomer}, \texttt{magnetic\_field},
+    \texttt{quadrupole} y \texttt{broadening} y ajusta en otro hilo.
+\end{itemize}
+
+%======================================================================
+\section{Modelos físicos de los controles físicos}
+\label{sec:fisica}
+
+\paragraph{Factor de Lamb-Mössbauer (Debye).}
+\[
+f(T)=\exp\!\left[-\frac{6E_R}{k_B\theta_D}\left(\frac14+\Big(\frac{T}{\theta_D}\Big)^2
+\int_0^{\theta_D/T}\frac{x}{e^x-1}\,dx\right)\right],\qquad E_R=\frac{E_\gamma^2}{2Mc^2}.
+\]
+
+\paragraph{Desplazamiento Doppler de segundo orden.}
+\[
+\delta_\text{SOD}(T)=-\frac{9k_B\theta_D}{16Mc}\left[1+8\Big(\frac{T}{\theta_D}\Big)^4
+\int_0^{\theta_D/T}\frac{x^3}{e^x-1}\,dx\right].
+\]
+Se suma al isomer shift como $\delta_\text{SOD}(T)-\delta_\text{SOD}(300\,\text{K})$,
+porque los isomer shift se miden respecto a una referencia a temperatura ambiente.
+
+Las integrales se calculan con Simpson (2000 pasos, límite superior recortado a
+$x=60$). Coinciden con \texttt{nexus.theory} con diferencias $<10^{-7}$.
+
+\paragraph{Campo interno (campo medio).}
+$B_\text{int}(T)=B_\text{hf}(0)\,m(T)$, con $m$ solución de
+$m=B_S\!\big(\tfrac{3S}{S+1}\tfrac{T_c}{T}\,m\big)$ (bisección, 100 iteraciones), donde
+\[
+B_S(x)=\tfrac{2S+1}{2S}\coth\!\big(\tfrac{2S+1}{2S}x\big)-\tfrac{1}{2S}\coth\!\big(\tfrac{x}{2S}\big).
+\]
+$m=0$ si $S=0$ o $T\ge T_c$.
+
+\paragraph{Campo efectivo y orientación.}
+\begin{itemize}
+  \item Sin orden ($B_\text{int}=0$): $B_\text{ef}=B_\text{ext}$.
+  \item Ferro/ferrimagnético: $B_\text{ef}=|B_\text{int}-B_\text{ext}|$ (el campo
+    hiperfino del hierro es antiparalelo a la imanación).
+  \item Antiferromagnético: $B_\text{ef}=\sqrt{B_\text{int}^2+B_\text{ext}^2}$
+    (subredes perpendiculares al campo, spin-flop).
+  \item La muestra se considera \emph{orientada} si $B_\text{ext}>0$, salvo en un
+    antiferromagnético ordenado. Orientada: \texttt{isotropic=False} y
+    $\theta=0^\circ$ (∥ al haz) o $90^\circ$ (⊥ al haz).
+\end{itemize}
+
+\paragraph{Tabla magnética.} \archivo{python/MagnetismoMateriales.txt}:
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+# material=spin;temperatura_de_orden;campo_hiperfino_0K;tipo   (tipo F o AF)
+Fe=1;1043;33.9;F
+hematite=5/2;956;54.2;AF
+\end{Verbatim}
+Los valores son aproximados. Los materiales que no aparecen se tratan como no magnéticos.
+
+%======================================================================
+\section{Configuración y ejecución}
+
+\subsection{En desarrollo (NetBeans o terminal)}
+\begin{itemize}
+  \item El directorio de trabajo de Java debe ser la raíz del proyecto, para que
+    se lea \archivo{interactive\_moss.properties} y se resuelva \archivo{python/}.
+    NetBeans lo hace por defecto con proyectos Maven.
+  \item \archivo{interactive\_moss.properties} indica el intérprete con Nexus:
+    \texttt{moss.python=\textasciitilde/\allowbreak anaconda3/\allowbreak bin/\allowbreak python}.
+  \item Compilar y ejecutar desde la terminal:
+\begin{lstlisting}[language=bash]
+cd ~/NetBeansProjects/Interactive_Moss
+javac --release 25 -encoding UTF-8 -d /tmp/clases $(find src/main/java -name '*.java')
+java -cp /tmp/clases com.mycompany.interactive_moss.Interactive_Moss
+\end{lstlisting}
+  \item Probar el motor solo:
+\begin{lstlisting}[language=bash]
+~/anaconda3/bin/python python/moss_engine.py espectro --material Fe --isotopo Fe57 \
+    --campo-magnetico 33 --salida /tmp/prueba.txt
+~/anaconda3/bin/python python/moss_engine.py listar          # regenera los datos
+\end{lstlisting}
+\end{itemize}
+
+\subsection{Variables de configuración}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Propiedad (\texttt{-D}) & Variable de entorno & Por defecto & Uso \\
+\midrule
+\texttt{moss.motor} & \texttt{MOSS\_MOTOR} & — & Ejecutable del motor \\
+\texttt{moss.python} & \texttt{MOSS\_PYTHON} & \texttt{python3} & Intérprete (desarrollo) \\
+\texttt{moss.scripts} & \texttt{MOSS\_SCRIPTS} & \archivo{python/} & Carpeta de datos \\
+\texttt{moss.trabajo} & \texttt{MOSS\_TRABAJO} & \ruta{~/.interactive_moss} & Carpeta de resultados \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Empaquetado}
+\label{sec:empaquetado}
+
+Los dos scripts siguen tres pasos:
+\begin{enumerate}
+  \item \textbf{Motor}: crean un entorno virtual limpio en \archivo{build/venv-motor}
+    (con NumPy, SciPy, Matplotlib, pybaselines y PyInstaller), copian Nexus
+    (Linux) o lo instalan desde su \archivo{.whl} (Windows), y PyInstaller
+    produce \archivo{moss\_engine} en modo \texttt{--onedir}, con
+    \texttt{--hidden-import InteractiveSpectrum} y \texttt{--collect-all nexus}.
+  \item \textbf{Interfaz}: \texttt{javac --release 25} y \texttt{jar}.
+  \item \textbf{jpackage}: une el \archivo{.jar}, la carpeta \archivo{motor/}, la
+    carpeta \archivo{python/} con los datos y un Java propio (\texttt{java.desktop}).
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}X@{}}
+\toprule
+& Diferencias \\
+\midrule
+Linux & Nexus 2.0.0 copiado desde Anaconda; los datos se \emph{copian} de \archivo{python/}.
+  Uso: \texttt{empaquetado/build\_linux.sh [app-image|deb|rpm]}. \\
+Windows & Python 3.12 + rueda de Nexus 1.2.0; los datos se \emph{generan} con
+  \texttt{listar} y \archivo{MagnetismoMateriales.txt} se copia. Requiere el runtime de
+  Visual C++. Tiene un \texttt{UpgradeUuid} fijo que no debe cambiarse. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+En la aplicación instalada, \texttt{Configuracion.carpetaAplicacion()} es la
+carpeta del \archivo{.jar} (\archivo{lib/app/} en jpackage), y allí busca
+\archivo{motor/moss\_engine} y \archivo{python/}.
+
+\begin{cuidado}
+\archivo{build\_windows.ps1} usa finales de línea CRLF y BOM UTF-8. Si se edita
+desde Linux, hay que conservarlos (por ejemplo, abriendo el archivo en Python con
+\texttt{newline=''}); si no, el diff cambia el archivo entero.
+\end{cuidado}
+
+%======================================================================
+\section{Modificaciones realizadas}
+\label{sec:modificaciones}
+
+\subsection{Hasta el 13 de octubre (antes del control de versiones)}
+Motor único con argumentos (\archivo{moss\_engine.py}), configuración externa
+(\clase{Configuracion}), carpeta de trabajo del usuario, ejecución en
+\texttt{SwingWorker}, scripts de empaquetado e instaladores (30 de septiembre y
+1 de octubre), y el botón \emph{Ajustar isótopo} con \archivo{MaterialIsotopo.txt}
+(13 de octubre).
+
+\subsection{14 de octubre}
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{5.8cm}@{}}
+\toprule
+Cambio & Archivos & Motivo / efecto \\
+\midrule
+\endhead
+Filtro de materiales & \archivo{moss\_engine.py} (\texttt{comando\_listar}), \archivo{Materiales.txt}
+  & El combo ofrecía \texttt{moessbauer}, \texttt{clib}\ldots, que hacían fallar el motor. \\
+Lamb-Mössbauer en el material & \archivo{moss\_engine.py} (\texttt{comando\_espectro})
+  & En \texttt{nx.Hyperfine} no tenía efecto. \\
+Cabecera del espectro & \archivo{moss\_engine.py} & «Voltaje» → «Velocidad (mm/s)». \\
+Ajuste en otro hilo & \archivo{InteractiveSpectrum.py} (\texttt{realizar\_ajuste})
+  & La ventana se congelaba; errores sin capturar; capa duplicada. \\
+Rango del eje X & \clase{RangoVelocidad} (nueva), \clase{Interactive\_Moss},
+  \clase{ModificarScript\_Py}, \clase{EjecutarInteractivo}, \archivo{moss\_engine.py},
+  \archivo{InteractiveSpectrum.py}
+  & Intervalo elegido por el usuario; eje X fijo en la ventana interactiva
+  (\texttt{ax.set\_xlim}). \\
+Ángulos en grados & \clase{HyperfineParameter} & Nexus espera grados; antes se enviaban radianes. \\
+Limpieza & \archivo{python/} & Eliminados scripts antiguos, cuaderno y archivos generados. \\
+Git & \archivo{.gitignore} & Repositorio en la rama \texttt{main}. \\
+Controles físicos & \clase{FisicaMossbauer}, \clase{ControlesFisicos} (nuevas),
+  \clase{HyperfineParameter}, selectores, \clase{Interactive\_Moss},
+  \clase{ModificarScript\_Py}, \archivo{moss\_engine.py} (\texttt{--campo-theta},
+  \texttt{listar}), 3 archivos de datos, scripts de empaquetado
+  & Temperatura, cristal y campo externo en lugar de los parámetros en bruto. \\
+Diálogo manual & \clase{HyperfineParameter}, \clase{ControlesFisicos}
+  & Campos según el modo; redondeo; validación de rango; coma decimal. \\
+\bottomrule
+\end{longtable}
+
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+8c8cfbc  Adapta el diálogo "Set HF (Manual)" al modo de controles
+abc6654  Añade controles físicos como alternativa a los parámetros de Nexus
+07bd258  Elimina restos de desarrollo de la carpeta python
+71a8df9  Estado inicial de Interactive_Moss
+\end{Verbatim}
+Para ver un cambio concreto: \texttt{git show abc6654}; para recuperar un archivo
+borrado: \texttt{git checkout 71a8df9 -- <archivo>}.
+
+%======================================================================
+\section{Recetas para cambios manuales}
+\label{sec:recetas}
+
+\subsection{Añadir un parámetro nuevo de Java al motor}
+Ejemplo: enviar el ángulo $\phi$ del campo magnético.
+\begin{enumerate}
+  \item \archivo{moss\_engine.py}: añadir
+    \texttt{p.add\_argument("--campo-phi", type=float, default=0.0)} en el
+    subparser \texttt{espectro} y \texttt{magnetic\_phi = args.campo\_phi} en
+    \texttt{nx.Hyperfine(\ldots)}.
+  \item \clase{ModificarScript\_Py}: campo, setter y
+    \texttt{"--campo-phi", Double.toString(magneticPhi)} en \texttt{run}. Si
+    puede ser negativo, usar \texttt{"--campo-phi=" + magneticPhi}.
+  \item \clase{HyperfineParameter}: slider con \texttt{crearFilaSlider(\ldots)} y getter.
+  \item \clase{Interactive\_Moss}: \texttt{mdSpy.setMagneticPhi(parameterH.getMagneticPhi());}
+    en la acción de \emph{Generar}.
+  \item Probar el motor solo (sección de configuración) y después desde la interfaz.
+\end{enumerate}
+
+\subsection{Cambiar el rango o el paso de un slider}
+En \clase{HyperfineParameter}, \texttt{crearFilaSlider(nombre, min, max, valor, divisor, unidad, panel)}
+recibe enteros: el valor real es \texttt{entero/divisor}. Si cambias el divisor,
+cambia también el getter correspondiente. El diálogo manual toma los rangos del
+propio slider, así que no hay que tocarlo.
+
+\subsection{Añadir o corregir las propiedades magnéticas de un material}
+Editar \archivo{python/MagnetismoMateriales.txt} (una línea por material; el
+nombre debe coincidir con el de \archivo{Materiales.txt}). No hay que recompilar:
+se lee al arrancar la aplicación. Para las versiones empaquetadas hay que volver
+a generar el instalador.
+
+\subsection{Regenerar los archivos de datos tras actualizar Nexus}
+\texttt{python python/moss\_engine.py listar} en la raíz del proyecto (o con
+\texttt{--carpeta}). Revisar con \texttt{git diff python/} qué ha cambiado.
+
+\subsection{Añadir un campo al diálogo «Set HF (Manual)»}
+En \texttt{mostrarDialogoSetHF}, añadir
+\texttt{entradas.add(new EntradaManual("Etiqueta:", slider, divisor));}. La
+validación, el redondeo y el tooltip con el rango son automáticos.
+
+\subsection{Añadir un control físico}
+\begin{enumerate}
+  \item Widget en \texttt{ControlesFisicos.crearPanel()} con un oyente que llame a \texttt{actualizar()}.
+  \item Método público de lectura y, si afecta a un parámetro de Nexus, usarlo en
+    el getter correspondiente de \clase{HyperfineParameter} solo cuando \texttt{modoFisico}.
+  \item Si necesita datos por material, añadir una columna o un archivo y
+    cargarlo en \texttt{cargarDatos()} con \texttt{leerPares()}.
+\end{enumerate}
+
+\subsection{Depurar un fallo del motor}
+\begin{enumerate}
+  \item La salida completa del motor aparece en la consola de NetBeans; el diálogo
+    de error muestra las 15 últimas líneas.
+  \item Copiar el comando (sección~\ref{sec:comunicacion}) y ejecutarlo en una terminal.
+  \item En la ventana interactiva, revisar \archivo{\textasciitilde/.interactive\_moss/interactivo.log}.
+\end{enumerate}
+
+%======================================================================
+\section{Pruebas y verificación}
+
+No hay pruebas automáticas en el repositorio. Las comprobaciones hechas el 14 de octubre fueron:
+\begin{itemize}
+  \item Compilación sin errores (\texttt{javac --release 25}).
+  \item \clase{FisicaMossbauer} contra \texttt{nexus.theory}: diferencias $<10^{-7}$.
+  \item Espectro desde la interfaz (modo físico, Fe, 5\,T ∥) contra el motor
+    directo: diferencia máxima 0.0014 (redondeo del campo a 0.1\,T).
+  \item Ventana interactiva y Java en un servidor X virtual
+    (\texttt{xvfb-run}), manejando los componentes reales.
+\end{itemize}
+Para reproducir la prueba de la interfaz sin pantalla:
+\begin{lstlisting}[language=bash]
+xvfb-run -a -s "-screen 0 1280x900x24" java -Dmoss.trabajo=/tmp/trabajo \
+    -cp /tmp/clases com.mycompany.interactive_moss.Interactive_Moss
+\end{lstlisting}
+
+%======================================================================
+\section{Problemas conocidos y pendientes}
+\begin{itemize}
+  \item Los instaladores de \archivo{dist/} no incluyen ningún cambio posterior al 1 de octubre.
+  \item No se ha comprobado que \texttt{nexus.theory.\allowbreak LambMoessbauerDebye} exista en
+    Nexus 1.2.0 (Windows). Si no existe, \texttt{listar} fallará al generar
+    \archivo{DebyeMateriales.txt}.
+  \item Modelos físicos aproximados: campo medio, un sitio por material, spin-flop
+    simple y sin campo inducido en paramagnéticos.
+  \item La ventana interactiva no tiene controles físicos.
+  \item El isótopo inicial (Dy161) no corresponde al material inicial (Ag); hay que
+    usar \emph{Ajustar isótopo}.
+  \item En modo físico, la casilla «Isotrópico» queda desactivada pero marcada
+    cuando el campo orienta la muestra (el valor que se envía es \texttt{false}).
+  \item Avisos menores de \texttt{javac -Xlint} (comentarios de documentación
+    sueltos, \texttt{serialVersionUID}) sin efecto en el funcionamiento.
+\end{itemize}
+
+\end{document}
