@@ -1,0 +1,204 @@
+/*
+ * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
+ * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
+ */
+package com.mycompany.interactive_moss.Python_Scripts;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.ArrayList;
+
+public class SpectrumPanel extends JPanel {
+    private ArrayList<Double> voltajes;
+    private ArrayList<Double> intensidades;
+    private double minVoltaje, maxVoltaje, minIntensidad, maxIntensidad;
+
+    public SpectrumPanel(ArrayList<Double> voltajes, ArrayList<Double> intensidades) {
+        this.voltajes = voltajes;
+        this.intensidades = intensidades;
+        if (!voltajes.isEmpty()) {
+            minVoltaje = voltajes.get(0);
+            maxVoltaje = voltajes.get(0);
+            minIntensidad = intensidades.get(0);
+            maxIntensidad = intensidades.get(0);
+            for (int i = 1; i < voltajes.size(); i++) {
+                if (voltajes.get(i) < minVoltaje) minVoltaje = voltajes.get(i);
+                if (voltajes.get(i) > maxVoltaje) maxVoltaje = voltajes.get(i);
+                if (intensidades.get(i) < minIntensidad) minIntensidad = intensidades.get(i);
+                if (intensidades.get(i) > maxIntensidad) maxIntensidad = intensidades.get(i);
+            }
+        }
+        setPreferredSize(new Dimension(800, 400));
+    }
+    
+    // Dentro de SpectrumPanel, después del constructor
+    public void actualizarDesdeArchivo(String ruta) {
+        TxT_Reader lector = new TxT_Reader();
+        lector.setRuta(ruta);
+        ArrayList<String> lineas = lector.ArxiV();
+    
+        ArrayList<Double> voltajes = new ArrayList<>();
+        ArrayList<Double> intensidades = new ArrayList<>();
+    
+        for (int i = 1; i < lineas.size(); i++) { // omitir encabezado
+            String linea = lineas.get(i).trim();
+            if (linea.isEmpty()) continue;
+                String[] partes = linea.split("\\s+");
+            if (partes.length >= 2) {
+                try {
+                    voltajes.add(Double.parseDouble(partes[0]));
+                    intensidades.add(Double.parseDouble(partes[1]));
+                } catch (NumberFormatException e) {
+                    System.out.println("Línea ignorada: " + linea);
+                }
+            }
+        }
+        setDatos(voltajes, intensidades);
+    }
+
+    public void setDatos(ArrayList<Double> voltajes, ArrayList<Double> intensidades) {
+        this.voltajes = voltajes;
+        this.intensidades = intensidades;
+        // Recalcular rangos
+        if (!voltajes.isEmpty()) {
+            minVoltaje = voltajes.get(0);
+            maxVoltaje = voltajes.get(0);
+            minIntensidad = intensidades.get(0);
+            maxIntensidad = intensidades.get(0);
+            for (int i = 1; i < voltajes.size(); i++) {
+                if (voltajes.get(i) < minVoltaje) minVoltaje = voltajes.get(i);
+                if (voltajes.get(i) > maxVoltaje) maxVoltaje = voltajes.get(i);
+                if (intensidades.get(i) < minIntensidad) minIntensidad = intensidades.get(i);
+                if (intensidades.get(i) > maxIntensidad) maxIntensidad = intensidades.get(i);
+            }
+        }
+        repaint(); // Redibujar el panel
+    }
+
+        @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        if (voltajes == null || voltajes.isEmpty()) return;
+
+        Graphics2D g2 = (Graphics2D) g;
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+        int width = getWidth();
+        int height = getHeight();
+        int margin = 50;
+
+        // Ejes
+        g2.setColor(Color.BLACK);
+        g2.drawLine(margin, height - margin, width - margin, height - margin); // eje X
+        g2.drawLine(margin, margin, margin, height - margin);                  // eje Y
+
+        // Cuadrícula
+        g2.setColor(new Color(220, 220, 220));
+        int divisionesX = 10;
+        int divisionesY = 8;
+
+        // Líneas verticales (cuadrícula X)
+        for (int i = 0; i <= divisionesX; i++) {
+            int x = margin + i * (width - 2 * margin) / divisionesX;
+            g2.drawLine(x, margin, x, height - margin);
+        }
+
+        // Líneas horizontales (cuadrícula Y)
+        for (int i = 0; i <= divisionesY; i++) {
+            int y = margin + i * (height - 2 * margin) / divisionesY;
+            g2.drawLine(margin, y, width - margin, y);
+        }
+
+        // Escalas para convertir datos a píxeles
+        double escalaX = (width - 2 * margin) / (maxVoltaje - minVoltaje);
+        double escalaY = (height - 2 * margin) / (maxIntensidad - minIntensidad);
+
+        // ----- Dibujar marcas y números en el eje X -----
+        g2.setColor(Color.BLACK);
+        FontMetrics fm = g2.getFontMetrics();
+        for (int i = 0; i <= divisionesX; i++) {
+            int x = margin + i * (width - 2 * margin) / divisionesX;
+            double valor = minVoltaje + i * (maxVoltaje - minVoltaje) / divisionesX;
+            String etiqueta = String.format("%.2f", valor);
+        
+            // Pequeña marca en el eje
+            g2.drawLine(x, height - margin - 3, x, height - margin + 3);
+        
+            // Etiqueta centrada debajo de la marca
+            int anchoTexto = fm.stringWidth(etiqueta);
+            g2.drawString(etiqueta, x - anchoTexto / 2, height - margin + 15);
+        }
+
+        // ----- Dibujar marcas y números en el eje Y -----
+        // Corrección: (height - margin - ...) para que el mínimo empiece abajo
+        for (int i = 0; i <= divisionesY; i++) {
+            int y = height - margin - i * (height - 2 * margin) / divisionesY;
+            double valor = minIntensidad + i * (maxIntensidad - minIntensidad) / divisionesY;
+            String etiqueta = String.format("%.2f", valor);
+        
+            // Pequeña marca en el eje
+            g2.drawLine(margin - 3, y, margin + 3, y);
+        
+            // Etiqueta a la izquierda, alineada a la derecha
+            int anchoTexto = fm.stringWidth(etiqueta);
+            g2.drawString(etiqueta, margin - anchoTexto - 10, y + fm.getAscent() / 2 - 2);
+        }
+
+        // ----- Dibujar línea del espectro -----
+        g2.setColor(Color.BLUE);
+        for (int i = 0; i < voltajes.size() - 1; i++) {
+            int x1 = margin + (int) ((voltajes.get(i) - minVoltaje) * escalaX);
+            int y1 = height - margin - (int) ((intensidades.get(i) - minIntensidad) * escalaY);
+            int x2 = margin + (int) ((voltajes.get(i + 1) - minVoltaje) * escalaX);
+            int y2 = height - margin - (int) ((intensidades.get(i + 1) - minIntensidad) * escalaY);
+            g2.drawLine(x1, y1, x2, y2);
+        }
+
+        // ----- Títulos de los ejes -----
+        g2.setColor(Color.BLACK);
+        
+        // Eje X: Centrado dinámicamente respecto al espacio del gráfico
+        String tituloX = "Velocidad (mm/s)";
+        int anchoTituloX = fm.stringWidth(tituloX);
+        g2.drawString(tituloX, margin + (width - 2 * margin) / 2 - anchoTituloX / 2, height - 15);
+    
+        // Eje Y: Rotado 90 grados hacia arriba y centrado verticalmente
+        String tituloY = "Intensidad";
+        int anchoTituloY = fm.stringWidth(tituloY);
+        
+        // Coordenadas base en el margen izquierdo
+        int posX = 15; 
+        int posY = margin + (height - 2 * margin) / 2 + anchoTituloY / 2; // Centrado en el eje Y físico
+
+        // Aplicamos la rotación
+        g2.rotate(Math.toRadians(-90), posX, posY);
+        g2.drawString(tituloY, posX, posY);
+        g2.rotate(-Math.toRadians(-90), posX, posY); // Revertimos rotación
+    }
+
+
+    // Método estático para cargar desde archivo y devolver un SpectrumPanel listo
+    public static SpectrumPanel cargarDesdeArchivo(String ruta) {
+        TxT_Reader lector = new TxT_Reader();
+        lector.setRuta(ruta);
+        ArrayList<String> lineas = lector.ArxiV();
+
+        ArrayList<Double> voltajes = new ArrayList<>();
+        ArrayList<Double> intensidades = new ArrayList<>();
+
+        for (int i = 1; i < lineas.size(); i++) { // omitir encabezado
+            String linea = lineas.get(i).trim();
+            if (linea.isEmpty()) continue;
+            String[] partes = linea.split("\\s+");
+            if (partes.length >= 2) {
+                try {
+                    voltajes.add(Double.parseDouble(partes[0]));
+                    intensidades.add(Double.parseDouble(partes[1]));
+                } catch (NumberFormatException e) {
+                    System.out.println("Línea ignorada: " + linea);
+                }
+            }
+        }
+        return new SpectrumPanel(voltajes, intensidades);
+    }
+}

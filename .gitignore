@@ -1,0 +1,18 @@
+# Resultados de compilación y empaquetado (se regeneran con empaquetado/build_*.sh)
+build/
+dist/
+target/
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Archivos que genera el motor al ejecutarse (ahora se escriben en ~/.interactive_moss)
+python/Spectrum.txt
+python/interactivo.log
+python/fit_id_*.txt
+
+# NetBeans
+nbproject/private/
+nbactions.xml
