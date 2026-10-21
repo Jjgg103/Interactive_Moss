@@ -17,6 +17,7 @@ public class ModificarScript_Py {
     private double quadrupoleAsymmetry;
     private double broadening;
     private double lambMoessbauer;
+    private double espesor = 5000;  // nm
     private double velocidadMin = -10.0;
     private double velocidadMax = 10.0;
 
@@ -36,6 +37,7 @@ public class ModificarScript_Py {
     public void setQuadrupoleAsymmetry(double value) { this.quadrupoleAsymmetry = value; }
     public void setBroadening(double value) { this.broadening = value; }
     public void setLambMoessbauer(double value) { this.lambMoessbauer = value; }
+    public void setEspesor(double nm) { this.espesor = nm; }
 
     // Intervalo del eje X (mm/s)
     public void setVelocidades(double min, double max) { this.velocidadMin = min; this.velocidadMax = max; }
@@ -58,6 +60,7 @@ public class ModificarScript_Py {
                 "--cuadrupolo-asimetria", Double.toString(quadrupoleAsymmetry),
                 "--ensanchamiento", Double.toString(broadening),
                 "--lamb-moessbauer", Double.toString(lambMoessbauer),
+                "--espesor", Double.toString(espesor),
                 // Con "=" para que argparse no tome un valor negativo por una opción
                 "--velocidad-min=" + velocidadMin,
                 "--velocidad-max=" + velocidadMax,

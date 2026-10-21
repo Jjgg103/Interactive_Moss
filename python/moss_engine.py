@@ -108,12 +108,18 @@ def comando_listar(args):
     from nexus import theory
     from scipy.optimize import brentq
 
-    # Energía de la transición (eV) y masa (u) de cada isótopo: una línea "isótopo=energía;masa"
+    # Energía de la transición (eV), masa (u) y spins de los estados fundamental y excitado de cada
+    # isótopo: una línea "isótopo=energía;masa;spin_g;spin_e". Los spins dicen si las áreas de los
+    # picos siguen las razones de una transición 1/2 -> 3/2; sin ellos la línea es "isótopo=energía;masa".
     with open(os.path.join(args.carpeta, "DatosIsotopos.txt"), "w", encoding="utf-8") as f:
         for nombre in dir(nx.lib.moessbauer):
             isotopo = getattr(nx.lib.moessbauer, nombre)
             if getattr(isotopo, "isotope", "none") != "none":
-                f.write(f"{nombre}={isotopo.energy!r};{isotopo.mass!r}\n")
+                linea = f"{nombre}={isotopo.energy!r};{isotopo.mass!r}"
+                spins = (getattr(isotopo, "spin_ground", None), getattr(isotopo, "spin_excited", None))
+                if None not in spins:
+                    linea += f";{spins[0]!r};{spins[1]!r}"
+                f.write(linea + "\n")
 
     # Temperatura de Debye de cada material: la que, en el modelo de Debye a 300 K, da el factor
     # de Lamb-Mössbauer que trae Nexus (que es el de temperatura ambiente). Así los dos modos

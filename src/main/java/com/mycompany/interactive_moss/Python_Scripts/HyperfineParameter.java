@@ -9,6 +9,7 @@ import java.util.List;
 
 public class HyperfineParameter {
     private JSlider sliderMagneticField;
+    private JSlider sliderMagneticTheta;
     private JSlider sliderIsomerShift;
     private JSlider sliderQuadrupole;
     private JSlider sliderQuadrupoleAlpha;
@@ -22,11 +23,17 @@ public class HyperfineParameter {
     // Modo de controles: los de Nexus en bruto (campo magnético y Lamb-Mössbauer)
     // o los físicos (temperatura, cristal y campo externo)
     private final ControlesFisicos fisicos = new ControlesFisicos();
+    // Espesor e inclinación de la muestra: comunes a los dos modos (su panel va en la columna izquierda)
+    private final ControlesMuestra muestra = new ControlesMuestra();
     private boolean modoFisico = false;
     private JPanel zonaModo;
     private JPanel panelNexus;
     private JPanel panelFisico;
     private JButton btnModo;
+    private JToggleButton btnAreas;
+    // Controles de Nexus que en modo físico sustituyen las áreas de los picos
+    private JPanel panelAngulosCuadrupolo;
+    private JPanel checkPanel;
 
     public JPanel crearPanelHyperfine() {
         JPanel panel = new JPanel();
@@ -47,6 +54,12 @@ public class HyperfineParameter {
         panelBoton.add(btnModo);
         panel.add(panelBoton);
 
+        panelFisico = fisicos.crearPanel();
+        // Áreas de los picos (como en Recoil): solo en modo físico
+        btnAreas = fisicos.crearBotonAreas();
+        btnAreas.setVisible(false);
+        panelBoton.add(btnAreas);
+
         // Zona que cambia según el modo; el resto de sliders es común a los dos
         panelNexus = new JPanel();
         panelNexus.setLayout(new BoxLayout(panelNexus, BoxLayout.Y_AXIS));
@@ -57,8 +70,12 @@ public class HyperfineParameter {
         // Lamb-Mössbauer - De 0.00 a 1.00
         sliderLambMoessbauer = crearFilaSlider("Lamb-Mössbauer", 0, 100, 75, 100, "", panelNexus);
 
-        panelFisico = fisicos.crearPanel();
-        fisicos.setAlCambiar(this::actualizarIsotropico);
+        // Ángulo del campo con el haz, de 0 a 180° (Divisor 10 -> Pasos de 0.1°); solo cuenta sin "Isotrópico".
+        // Es el equivalente de la razón A2/A3 de los controles físicos.
+        sliderMagneticTheta = crearFilaSlider("Campo θ", 0, 1800, 0, 10, "°", panelNexus);
+        sliderMagneticTheta.setToolTipText("Ángulo del campo magnético con el haz; solo cuenta si no es isotrópico");
+        sliderMagneticTheta.addChangeListener(e -> actualizarAnguloCampo());
+        fisicos.setAlCambiar(this::actualizarAnguloCampo);
 
         zonaModo = new JPanel(new BorderLayout());
         zonaModo.add(panelNexus, BorderLayout.CENTER);
@@ -71,10 +88,14 @@ public class HyperfineParameter {
         sliderQuadrupole = crearFilaSlider("Quadrupole", 0, 400, 80, 100, "mm/s", panel);
         
         // Ángulos de Euler del cuadrupolo en grados, que es lo que espera Nexus (Divisor 10 -> Pasos de 0.1°)
-        // α y γ de 0 a 360°, β de 0 a 180°, igual que en la ventana interactiva
-        sliderQuadrupoleAlpha = crearFilaSlider("Quadrupole α", 0, 3600, 0, 10, "°", panel);
-        sliderQuadrupoleBeta = crearFilaSlider("Quadrupole β", 0, 1800, 0, 10, "°", panel);
-        sliderQuadrupoleGamma = crearFilaSlider("Quadrupole γ", 0, 3600, 0, 10, "°", panel);
+        // α y γ de 0 a 360°, β de 0 a 180°, igual que en la ventana interactiva.
+        // En modo físico se ocultan: la orientación sale de las áreas de los picos.
+        panelAngulosCuadrupolo = new JPanel();
+        panelAngulosCuadrupolo.setLayout(new BoxLayout(panelAngulosCuadrupolo, BoxLayout.Y_AXIS));
+        sliderQuadrupoleAlpha = crearFilaSlider("Quadrupole α", 0, 3600, 0, 10, "°", panelAngulosCuadrupolo);
+        sliderQuadrupoleBeta = crearFilaSlider("Quadrupole β", 0, 1800, 0, 10, "°", panelAngulosCuadrupolo);
+        sliderQuadrupoleGamma = crearFilaSlider("Quadrupole γ", 0, 3600, 0, 10, "°", panelAngulosCuadrupolo);
+        panel.add(panelAngulosCuadrupolo);
         
         // Asimetría (η) - De 0.00 a 1.00
         sliderQuadrupoleAsymmetry = crearFilaSlider("Asimetría (η)", 0, 100, 0, 100, "", panel);
@@ -84,11 +105,28 @@ public class HyperfineParameter {
 
         checkIsotropic = new JCheckBox("Isotrópico", true);
         
-        JPanel checkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        checkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         checkPanel.add(checkIsotropic);
         panel.add(checkPanel);
 
         return panel;
+    }
+
+    // Panel «Muestra» (espesor, inclinación y ángulo campo–muestra), igual en los dos modos
+    public JPanel crearPanelMuestra() {
+        JPanel panel = muestra.crearPanel();
+        muestra.setAlCambiar(() -> {
+            fisicos.setAnguloMuestra(muestra.getAngulo());  // también actualiza el ángulo campo–muestra
+            actualizarAnguloCampo();
+        });
+        actualizarAnguloCampo();
+        return panel;
+    }
+
+    // Ángulo entre el campo y la muestra: el campo es el externo en modo físico y el de Nexus en el otro
+    private void actualizarAnguloCampo() {
+        if (sliderMagneticTheta == null) return;  // el panel aún no existe
+        muestra.mostrarAnguloCampo(modoFisico ? fisicos.getAnguloCampoExterno() : sliderMagneticTheta.getValue() / 10.0);
     }
 
     private JSlider crearFilaSlider(String nombre, int min, int max, int value, int divisor, String unidad, JPanel parent) {
@@ -120,23 +158,19 @@ public class HyperfineParameter {
         return slider;
     }
 
-    // Muestra los controles del otro modo; el panel cambia de alto y la ventana se reajusta
+    // Muestra los controles del otro modo; el panel cambia de alto y la ventana se reajusta.
+    // En modo físico, "Isotrópico" y los ángulos del cuadrupolo dejan su sitio a las áreas de los picos.
     private void cambiarModo() {
         modoFisico = !modoFisico;
         zonaModo.removeAll();
         zonaModo.add(modoFisico ? panelFisico : panelNexus, BorderLayout.CENTER);
         btnModo.setText(modoFisico ? "Controles de Nexus" : "Controles físicos");
-        actualizarIsotropico();
+        btnAreas.setVisible(modoFisico);
+        panelAngulosCuadrupolo.setVisible(!modoFisico);
+        checkPanel.setVisible(!modoFisico);
+        actualizarAnguloCampo();
         zonaModo.revalidate();
         zonaModo.repaint();
-    }
-
-    // Con un campo externo que orienta la muestra, el sitio deja de ser isotrópico
-    private void actualizarIsotropico() {
-        if (checkIsotropic == null) return;
-        boolean forzado = modoFisico && fisicos.isOrientado();
-        checkIsotropic.setEnabled(!forzado);
-        checkIsotropic.setToolTipText(forzado ? "El campo externo orienta la muestra: no isotrópico" : null);
     }
 
     // Material e isótopo elegidos: los controles físicos los necesitan para sus cálculos
@@ -163,10 +197,14 @@ public class HyperfineParameter {
         if (modoFisico) {
             entradas.add(new EntradaManual("Temperatura (K):", fisicos.sliderTemperatura(), 1));
             entradas.add(new EntradaManual("Campo externo (T):", fisicos.sliderCampoExterno(), 10));
+            entradas.add(new EntradaManual("Ángulo campo ext. (°):", fisicos.sliderAnguloCampo(), 10));
         } else {
             entradas.add(new EntradaManual("Magnetic Field (T):", sliderMagneticField, 1));
             entradas.add(new EntradaManual("Lamb-Mössbauer:", sliderLambMoessbauer, 100));
+            entradas.add(new EntradaManual("Campo θ (°):", sliderMagneticTheta, 10));
         }
+        entradas.add(new EntradaManual("Espesor (µm):", muestra.sliderEspesor(), 10));
+        entradas.add(new EntradaManual("Ángulo muestra (°):", muestra.sliderAngulo(), 10));
         entradas.add(new EntradaManual("Isomer Shift (mm/s):", sliderIsomerShift, 100));
         entradas.add(new EntradaManual("Quadrupole (mm/s):", sliderQuadrupole, 100));
         entradas.add(new EntradaManual("Broadening (mm/s):", sliderBroadening, 100));
@@ -216,16 +254,16 @@ public class HyperfineParameter {
     }
     
     // --- Getters actualizados para dividir por 100.0 ---
-    // En modo físico, campo, Lamb-Mössbauer, isotropía y ángulo salen de ControlesFisicos
+    // En modo físico, campo, Lamb-Mössbauer, isotropía y ángulos salen de ControlesFisicos
     public double getMagneticField() {
         return modoFisico ? fisicos.getCampoEfectivo() : sliderMagneticField.getValue();
     }
     public boolean getIsotropic() {
-        return modoFisico && fisicos.isOrientado() ? false : checkIsotropic.isSelected();
+        return modoFisico ? fisicos.isIsotropico() : checkIsotropic.isSelected();
     }
-    // Ángulo del campo respecto al haz (grados); en modo Nexus se mantiene el de siempre (0°)
+    // Ángulo del campo respecto al haz (grados)
     public double getMagneticTheta() {
-        return modoFisico && fisicos.isOrientado() ? fisicos.getCampoTheta() : 0.0;
+        return modoFisico ? fisicos.getCampoTheta() : sliderMagneticTheta.getValue() / 10.0;
     }
     // En modo físico se suma el desplazamiento Doppler de segundo orden respecto a 300 K
     public double getIsomerShift() {
@@ -234,10 +272,12 @@ public class HyperfineParameter {
         return Double.isNaN(sod) ? is : is + sod;
     }
     public double getQuadrupole() { return sliderQuadrupole.getValue() / 100.0; }
-    // Ángulos en grados (los sliders usan divisor 10)
-    public double getQuadrupoleAlpha() { return sliderQuadrupoleAlpha.getValue() / 10.0; }
-    public double getQuadrupoleBeta() { return sliderQuadrupoleBeta.getValue() / 10.0; }
-    public double getQuadrupoleGamma() { return sliderQuadrupoleGamma.getValue() / 10.0; }
+    // Ángulos en grados (los sliders usan divisor 10). En modo físico solo β, el que da la razón A+/A-
+    public double getQuadrupoleAlpha() { return modoFisico ? 0.0 : sliderQuadrupoleAlpha.getValue() / 10.0; }
+    public double getQuadrupoleBeta() { return modoFisico ? fisicos.getQuadrupoleBeta() : sliderQuadrupoleBeta.getValue() / 10.0; }
+    public double getQuadrupoleGamma() { return modoFisico ? 0.0 : sliderQuadrupoleGamma.getValue() / 10.0; }
+    // Espesor que atraviesa el haz (nm): el de la muestra entre el coseno de su inclinación
+    public double getEspesor() { return muestra.getEspesorEfectivoNm(); }
     public double getQuadrupoleAsymmetry() { return sliderQuadrupoleAsymmetry.getValue() / 100.0; }
     public double getBroadening() { return sliderBroadening.getValue() / 100.0; }
     // En modo físico, Debye; sin datos del isótopo se usa el slider

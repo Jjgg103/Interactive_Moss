@@ -64,6 +64,7 @@ public class Interactive_Moss {
             mdSpy.setQuadrupoleAsymmetry(parameterH.getQuadrupoleAsymmetry());
             mdSpy.setBroadening(parameterH.getBroadening());
             mdSpy.setLambMoessbauer(parameterH.getLambMoessbauer());
+            mdSpy.setEspesor(parameterH.getEspesor());
             mdSpy.setVelocidades(rango.getMinimo(), rango.getMaximo());
 
             // Ejecutamos Python fuera del EDT para no congelar la interfaz
@@ -228,6 +229,9 @@ public class Interactive_Moss {
         panelMatIso.add(botonAjustar);
         panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
         panelMatIso.add(botonRango);
+        panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
+        // Espesor e inclinación de la muestra: fijos aquí, valen para los dos modos de controles
+        panelMatIso.add(parameterH.crearPanelMuestra());
         
         // Panel contenedor de los selectores (Material/Isótopo a la izq, Parámetros a la der)
         JPanel panelSelectores = new JPanel();

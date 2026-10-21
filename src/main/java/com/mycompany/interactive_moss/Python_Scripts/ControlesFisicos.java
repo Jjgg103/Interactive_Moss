@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSlider;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -30,32 +32,47 @@ import javax.swing.event.DocumentListener;
  *   campo medio (Brillouin), que depende del spin y de la temperatura de orden.
  * - Desplazamiento Doppler de segundo orden: se suma al isomer shift, referido a
  *   300 K (a temperatura ambiente no cambia nada).
+ * - Áreas de los picos, como en Recoil: en lugar de la casilla "Isotrópico" y de
+ *   los ángulos de Euler del cuadrupolo se eligen la razón A2/A3 del sextete y la
+ *   A+/A- del doblete, que se traducen en los ángulos del campo y del gradiente
+ *   de campo eléctrico respecto al haz. Sin campo externo que la oriente, esas
+ *   razones son las de la muestra a incidencia normal: al inclinarla (panel
+ *   «Muestra») los ángulos giran con ella.
  */
 public class ControlesFisicos {
     private static final double TEMPERATURA_REFERENCIA = 300.0;
     private static final double DEBYE_POR_DEFECTO = 300.0;
     private static final String[] SPINS = {"0", "1/2", "1", "3/2", "2", "5/2", "3", "7/2"};
     private static final String[] ORDENES = {"Ferro/ferri", "Antiferro"};
-    private static final String[] DIRECCIONES = {"∥ al haz", "⊥ al haz"};
 
     // Datos de los archivos generados por "moss_engine listar" y de la tabla magnética
-    private final Map<String, double[]> datosIsotopos = new HashMap<>();  // isótopo -> {energía eV, masa u}
+    private final Map<String, double[]> datosIsotopos = new HashMap<>();  // isótopo -> {energía eV, masa u[, spin fundamental, spin excitado]}
     private final Map<String, Double> debyeMateriales = new HashMap<>();
     private final Map<String, String[]> magnetismo = new HashMap<>();     // material -> {spin, T orden, B0, tipo}
 
     private String material;
     private String isotopo;
+    private double anguloMuestra = 0;   // normal de la muestra con el haz (grados), del panel «Muestra»
     private Runnable alCambiar = () -> {};
 
     private JSlider sliderTemperatura;
     private JSlider sliderCampoExterno;
-    private JComboBox<String> comboDireccion;
+    private JSlider sliderAnguloCampo;
     private JTextField txtDebye;
     private JComboBox<String> comboSpin;
     private JComboBox<String> comboOrden;
     private JTextField txtTemperaturaOrden;
     private JTextField txtCampoSaturacion;
     private JLabel lblResultado;
+
+    // Áreas de los picos (se muestran con el botón de crearBotonAreas)
+    private JPanel panelAreas;
+    private JCheckBox checkPolvo;
+    private JSlider sliderSextete;
+    private JSlider sliderDoblete;
+    private JLabel lblAreas;
+    private boolean polvoElegido = true;   // lo que marcó el usuario; el campo externo puede anularlo
+    private boolean sincronizando = false; // evita el bucle A2/A3 <-> ángulo del campo
 
     // Últimos valores válidos de los campos de texto
     private double debye = DEBYE_POR_DEFECTO;
@@ -79,8 +96,13 @@ public class ControlesFisicos {
         sliderCampoExterno = new JSlider(0, 150, 0);
         panel.add(fila("Campo externo", sliderCampoExterno, "T", 10));
 
+        // Ángulo del campo externo respecto al haz, de 0° a 180° en pasos de 0.1°. Con haz no polarizado,
+        // θ y 180° - θ dan el mismo espectro, pero no el mismo ángulo con una muestra inclinada.
+        sliderAnguloCampo = new JSlider(0, 1800, 0);
+        sliderAnguloCampo.setToolTipText("Ángulo entre el campo externo y el haz (0° = paralelo, 90° = perpendicular)");
+        panel.add(fila("Ángulo del campo", sliderAnguloCampo, "°", 10));
+
         // Propiedades del cristal (se rellenan al elegir el material y se pueden editar)
-        // y dirección del campo externo, en una cuadrícula de 3 filas x 4 columnas
         JPanel cristal = new JPanel(new GridLayout(3, 4, 5, 3));
         cristal.setBorder(BorderFactory.createEmptyBorder(2, 5, 2, 5));
         txtDebye = new JTextField(6);
@@ -88,8 +110,6 @@ public class ControlesFisicos {
         txtCampoSaturacion = new JTextField(6);
         comboSpin = new JComboBox<>(SPINS);
         comboOrden = new JComboBox<>(ORDENES);
-        comboDireccion = new JComboBox<>(DIRECCIONES);
-        comboDireccion.setToolTipText("Dirección del campo externo respecto al haz");
         txtDebye.setToolTipText("Temperatura de Debye del cristal (K)");
         txtTemperaturaOrden.setToolTipText("Temperatura de Curie o de Néel (K)");
         txtCampoSaturacion.setToolTipText("Campo hiperfino del material a 0 K (T)");
@@ -99,7 +119,6 @@ public class ControlesFisicos {
         cristal.add(new JLabel("T orden (K):"));  cristal.add(txtTemperaturaOrden);
         cristal.add(new JLabel("B hf 0 K (T):")); cristal.add(txtCampoSaturacion);
         cristal.add(new JLabel("Orden:"));        cristal.add(comboOrden);
-        cristal.add(new JLabel("Campo ext.:"));   cristal.add(comboDireccion);
         panel.add(cristal);
 
         lblResultado = new JLabel();
@@ -107,9 +126,13 @@ public class ControlesFisicos {
         filaResultado.add(lblResultado);
         panel.add(filaResultado);
 
+        panelAreas = crearPanelAreas();
+        panelAreas.setVisible(false);
+        panel.add(panelAreas);
+
         sliderTemperatura.addChangeListener(e -> actualizar());
         sliderCampoExterno.addChangeListener(e -> actualizar());
-        comboDireccion.addActionListener(e -> actualizar());
+        sliderAnguloCampo.addChangeListener(e -> actualizar());
         comboSpin.addActionListener(e -> actualizar());
         comboOrden.addActionListener(e -> actualizar());
         alEditar(txtDebye);
@@ -120,13 +143,77 @@ public class ControlesFisicos {
         return panel;
     }
 
+    /**
+     * Áreas relativas de los picos, como en Recoil. Sustituyen a la casilla "Isotrópico"
+     * y a los ángulos de Euler del cuadrupolo de los controles de Nexus:
+     * - Polvo: orientaciones al azar (sextete 3:2:1, doblete simétrico).
+     * - A2/A3 del sextete (0 a 4): fija el ángulo del campo hiperfino con la normal de la muestra
+     *   (con el haz si la muestra no está inclinada). Si el campo externo orienta la muestra, va
+     *   ligado al ángulo del campo externo con el haz.
+     * - A+/A- del doblete (0.6 a 3): fija el ángulo del gradiente de campo eléctrico con la normal.
+     */
+    private JPanel crearPanelAreas() {
+        JPanel areas = new JPanel();
+        areas.setLayout(new BoxLayout(areas, BoxLayout.Y_AXIS));
+        areas.setBorder(BorderFactory.createTitledBorder("Áreas de los picos"));
+
+        checkPolvo = new JCheckBox("Polvo (orientaciones al azar: 3:2:1)", true);
+        JPanel filaPolvo = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        filaPolvo.add(checkPolvo);
+        areas.add(filaPolvo);
+
+        // A2/A3 de 0.00 a 4.00 y A+/A- de 0.60 a 3.00, en pasos de 0.01
+        sliderSextete = new JSlider(0, 400, 200);
+        sliderSextete.setToolTipText("Razón entre las áreas de las líneas 2 y 3 del sextete (3 : x : 1)");
+        areas.add(fila("A2/A3 (sextete)", sliderSextete, "", 100));
+        sliderDoblete = new JSlider(60, 300, 100);
+        sliderDoblete.setToolTipText("Razón entre las áreas de la línea de mayor y de menor velocidad del doblete");
+        areas.add(fila("A+/A− (doblete)", sliderDoblete, "", 100));
+
+        lblAreas = new JLabel();
+        lblAreas.setToolTipText("Razones en el límite de muestra delgada; en una muestra gruesa la saturación las acerca a 1");
+        JPanel filaInfo = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        filaInfo.add(lblAreas);
+        areas.add(filaInfo);
+
+        checkPolvo.addActionListener(e -> {
+            polvoElegido = checkPolvo.isSelected();
+            actualizar();
+        });
+        sliderSextete.addChangeListener(e -> {
+            // Con la muestra orientada, A2/A3 y el ángulo del campo externo son lo mismo
+            // (en el mismo lado de 90° en que estaba el campo)
+            if (!sincronizando && isOrientado()) {
+                sincronizando = true;
+                double angulo = FisicaMossbauer.anguloSextete(getRazonSextete());
+                if (getAnguloCampoExterno() > 90) angulo = 180 - angulo;
+                sliderAnguloCampo.setValue((int) Math.round(angulo * 10));
+                sincronizando = false;
+            }
+            actualizar();
+        });
+        sliderDoblete.addChangeListener(e -> actualizar());
+        return areas;
+    }
+
+    // Botón que muestra u oculta las áreas de los picos (va junto a los demás botones del panel)
+    public JToggleButton crearBotonAreas() {
+        JToggleButton boton = new JToggleButton("Áreas de picos");
+        boton.setToolTipText("Muestra las razones de áreas de los picos (A2/A3, A+/A−), como en Recoil");
+        boton.addActionListener(e -> {
+            panelAreas.setVisible(boton.isSelected());
+            panelAreas.revalidate();
+        });
+        return boton;
+    }
+
     // Fila nombre / slider / valor, como en HyperfineParameter
     private JPanel fila(String nombre, JSlider slider, String unidad, int divisor) {
         JPanel fila = new JPanel(new BorderLayout(10, 0));
         fila.setBorder(BorderFactory.createEmptyBorder(2, 5, 2, 5));
         JLabel lblNombre = new JLabel(nombre + ":");
         lblNombre.setPreferredSize(new Dimension(130, 20));
-        String formato = divisor == 1 ? "%.0f %s" : "%.1f %s";
+        String formato = divisor == 1 ? "%.0f %s" : divisor == 10 ? "%.1f %s" : "%.2f %s";
         JLabel lblValor = new JLabel(String.format(formato, slider.getValue() / (double) divisor, unidad));
         lblValor.setPreferredSize(new Dimension(80, 20));
         slider.addChangeListener(e -> lblValor.setText(String.format(formato, slider.getValue() / (double) divisor, unidad)));
@@ -145,11 +232,6 @@ public class ControlesFisicos {
         });
     }
 
-    // Se llama cuando cambia cualquier control (por ejemplo, para activar o no "Isotrópico")
-    public void setAlCambiar(Runnable r) {
-        alCambiar = r;
-    }
-
     public void setMaterial(String material) {
         this.material = material;
         cargarMaterial();
@@ -158,6 +240,17 @@ public class ControlesFisicos {
     public void setIsotopo(String isotopo) {
         this.isotopo = isotopo;
         actualizar();
+    }
+
+    // Inclinación de la muestra (grados), del panel «Muestra»
+    public void setAnguloMuestra(double angulo) {
+        this.anguloMuestra = angulo;
+        actualizar();
+    }
+
+    // Se llama cuando cambia cualquier control (por ejemplo, para el ángulo campo–muestra)
+    public void setAlCambiar(Runnable r) {
+        alCambiar = r;
     }
 
     // Rellena las propiedades del cristal con los valores de la tabla para el material actual
@@ -200,7 +293,47 @@ public class ControlesFisicos {
         }
         sb.append("</html>");
         lblResultado.setText(sb.toString());
+        actualizarAreas();
         alCambiar.run();
+    }
+
+    private void actualizarAreas() {
+        if (lblAreas == null) return;
+        boolean orientado = isOrientado();
+        // Si el campo externo orienta la muestra, deja de ser un polvo (sin perder lo que eligió el usuario)
+        checkPolvo.setEnabled(!orientado);
+        checkPolvo.setSelected(orientado ? false : polvoElegido);
+        checkPolvo.setToolTipText(orientado ? "El campo externo orienta la muestra" : null);
+        boolean polvo = isIsotropico();
+        sliderSextete.setEnabled(!polvo);
+        sliderDoblete.setEnabled(!polvo);
+        if (orientado && !sincronizando) {
+            sincronizando = true;
+            sliderSextete.setValue((int) Math.round(FisicaMossbauer.razonSextete(getCampoTheta()) * 100));
+            sincronizando = false;
+        }
+
+        StringBuilder sb = new StringBuilder("<html>");
+        if (polvo) {
+            sb.append("Polvo: sextete 3 : 2 : 1, doblete 1 : 1");
+        } else if (orientado) {
+            sb.append(String.format("Sextete 3 : %.2f : 1 → θ campo %.1f° · β EFG %.1f°",
+                    getRazonSextete(), getCampoTheta(), getQuadrupoleBeta()));
+            sb.append("<br>A2/A3 ligado al ángulo del campo externo");
+        } else {
+            sb.append(String.format("Con la normal: θ campo %.1f° · β EFG %.1f°",
+                    FisicaMossbauer.anguloSextete(getRazonSextete()), FisicaMossbauer.anguloDoblete(getRazonDoblete())));
+            if (anguloMuestra > 0) {
+                // Lo que se ve con la muestra inclinada: los ángulos con el haz giran con ella
+                sb.append(String.format("<br>Muestra a %.1f°: A2/A3 = %.2f (θ %.1f° · β %.1f° con el haz)",
+                        anguloMuestra, FisicaMossbauer.razonSextete(getCampoTheta()), getCampoTheta(), getQuadrupoleBeta()));
+            }
+        }
+        if (!isTransicionDipolar()) {
+            sb.append("<br><i>").append(isotopo).append(" no es 1/2 → 3/2: las razones son orientativas</i>");
+        }
+        sb.append("</html>");
+        lblAreas.setText(sb.toString());
     }
 
     // Lee un número del campo; si no es válido lo marca en rojo y devuelve el valor anterior
@@ -225,7 +358,9 @@ public class ControlesFisicos {
     // Sliders que también se pueden fijar desde el diálogo "Set HF (Manual)"
     JSlider sliderTemperatura() { return sliderTemperatura; }
     JSlider sliderCampoExterno() { return sliderCampoExterno; }
+    JSlider sliderAnguloCampo() { return sliderAnguloCampo; }
     public double getCampoExterno() { return sliderCampoExterno.getValue() / 10.0; }
+    public double getAnguloCampoExterno() { return sliderAnguloCampo.getValue() / 10.0; }
 
     // NaN si no hay datos del isótopo (DatosIsotopos.txt)
     public double getLambMoessbauer() {
@@ -275,25 +410,57 @@ public class ControlesFisicos {
     /**
      * true si el campo externo fija la dirección del campo en el núcleo: entonces el sitio
      * no es isotrópico y el campo va en la dirección elegida. En un antiferromagnético la
-     * orientación no queda definida de forma sencilla, y se respeta la casilla "Isotrópico".
+     * orientación no queda definida de forma sencilla, y se respeta la opción "Polvo".
      */
     public boolean isOrientado() {
         return getCampoExterno() > 0 && !(isAntiferro() && getCampoInterno() > 0);
     }
 
-    // Ángulo del campo respecto al haz (grados), con sentido solo si isOrientado()
+    // Sitio isotrópico de Nexus: polvo elegido y sin campo externo que oriente la muestra
+    public boolean isIsotropico() {
+        return polvoElegido && !isOrientado();
+    }
+
+    private double getRazonSextete() { return sliderSextete.getValue() / 100.0; }
+    private double getRazonDoblete() { return sliderDoblete.getValue() / 100.0; }
+
+    /**
+     * Ángulo del campo hiperfino respecto al haz (grados): el del campo externo si orienta
+     * la muestra; si no, el que da la razón A2/A3 con la normal, girado con la muestra
+     * (campo, normal y haz en el mismo plano). En un polvo no importa y es 0°
+     * (campo paralelo al eje principal del gradiente, como en los controles de Nexus por defecto).
+     */
     public double getCampoTheta() {
-        return comboDireccion.getSelectedIndex() == 0 ? 0.0 : 90.0;
+        if (isOrientado()) return getAnguloCampoExterno();
+        return isIsotropico() ? 0.0 : FisicaMossbauer.anguloSextete(getRazonSextete()) + anguloMuestra;
+    }
+
+    // Ángulo β del gradiente de campo eléctrico con el haz (α = γ = 0): el que da la razón A+/A-
+    // con la normal, girado con la muestra (el gradiente es del cristal, no lo mueve el campo)
+    public double getQuadrupoleBeta() {
+        return isIsotropico() ? 0.0 : FisicaMossbauer.anguloDoblete(getRazonDoblete()) + anguloMuestra;
+    }
+
+    // true si la transición es 1/2 -> 3/2 (como ⁵⁷Fe) o si no se conocen los spins
+    private boolean isTransicionDipolar() {
+        double[] iso = isotopo == null ? null : datosIsotopos.get(isotopo);
+        if (iso == null || iso.length < 4) return true;
+        return iso[2] == 0.5 && iso[3] == 1.5;
     }
 
     // --- Carga de archivos ---
 
     private void cargarDatos() {
+        // "isótopo=energía;masa" o, desde que "listar" escribe los spins, "isótopo=energía;masa;spin_g;spin_e"
         for (String[] p : leerPares("DatosIsotopos.txt")) {
             String[] v = p[1].split(";");
-            if (v.length == 2) {
+            if (v.length == 2 || v.length == 4) {
                 try {
-                    datosIsotopos.put(p[0], new double[] {Double.parseDouble(v[0]), Double.parseDouble(v[1])});
+                    double[] datos = new double[v.length];
+                    for (int i = 0; i < v.length; i++) {
+                        datos[i] = Double.parseDouble(v[i]);
+                    }
+                    datosIsotopos.put(p[0], datos);
                 } catch (NumberFormatException e) {
                     System.out.println("Línea ignorada en DatosIsotopos.txt: " + p[0]);
                 }

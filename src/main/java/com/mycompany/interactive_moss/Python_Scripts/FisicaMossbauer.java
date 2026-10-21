@@ -3,7 +3,8 @@ package com.mycompany.interactive_moss.Python_Scripts;
 /**
  * Modelos físicos de los controles físicos: el factor de Lamb-Mössbauer y el
  * desplazamiento Doppler de segundo orden en el modelo de Debye (mismas
- * fórmulas que nexus.theory), y la imanación de campo medio (Brillouin).
+ * fórmulas que nexus.theory), la imanación de campo medio (Brillouin) y la
+ * relación entre las áreas de los picos y la orientación respecto al haz.
  */
 public final class FisicaMossbauer {
     private static final double C = 299792458.0;            // m/s
@@ -56,6 +57,34 @@ public final class FisicaMossbauer {
             if (brillouin(spin, a * m) > m) bajo = m; else alto = m;
         }
         return 0.5 * (bajo + alto);
+    }
+
+    // --- Áreas de los picos (transición dipolar 1/2 → 3/2, como en ⁵⁷Fe, en muestra delgada) ---
+
+    /**
+     * Razón A2/A3 del sextete con el campo hiperfino a θ grados del haz:
+     * x = 4 sin²θ / (1 + cos²θ). Vale 0 a 0°, 2 a 54.7° (como un polvo) y 4 a 90°.
+     */
+    public static double razonSextete(double thetaGrados) {
+        double c2 = Math.pow(Math.cos(Math.toRadians(thetaGrados)), 2);
+        return 4.0 * (1.0 - c2) / (1.0 + c2);
+    }
+
+    // Ángulo (0 a 90°) que da la razón A2/A3 x: cos²θ = (4 - x) / (4 + x)
+    public static double anguloSextete(double razon) {
+        double x = Math.max(0.0, Math.min(4.0, razon));
+        return Math.toDegrees(Math.acos(Math.sqrt((4.0 - x) / (4.0 + x))));
+    }
+
+    /**
+     * Ángulo β (0 a 90°) entre el eje principal del gradiente de campo eléctrico (η = 0) y el haz
+     * que da la razón A+/A- del doblete, con A+ la línea ±3/2 (a velocidad mayor si QS > 0):
+     * r = 3 (1 + cos²β) / (5 - 3 cos²β), de 0.6 a 90° a 3 a 0°  →  cos²β = (5r - 3) / (3 (1 + r))
+     */
+    public static double anguloDoblete(double razon) {
+        double r = Math.max(0.6, Math.min(3.0, razon));
+        double c2 = (5.0 * r - 3.0) / (3.0 * (1.0 + r));
+        return Math.toDegrees(Math.acos(Math.sqrt(Math.max(0.0, Math.min(1.0, c2)))));
     }
 
     // Función de Brillouin B_S(x)
