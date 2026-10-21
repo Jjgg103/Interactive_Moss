@@ -90,7 +90,7 @@
   \Large Guía técnica del código\\[4pt]
   \normalsize Arquitectura, clases Java, módulos Python, comunicación entre
   componentes, modificaciones y cambios manuales}
-\author{Estado del código en el commit \texttt{8c8cfbc}}
+\author{Estado del código en el commit \texttt{b73f2a4}}
 \date{}
 
 \begin{document}
@@ -100,7 +100,7 @@
 \begin{nota}[Cómo usar esta guía]
 La guía está pensada para leerse con el código abierto al lado. Las
 referencias del tipo \lin{Archivo.java}{120} indican archivo y línea en el
-commit \texttt{8c8cfbc}; si el código cambia, búscalas por el nombre del método.
+commit \texttt{b73f2a4}; si el código cambia, búscalas por el nombre del método.
 
 \begin{itemize}
   \item Las secciones~\ref{sec:general} a~\ref{sec:repositorio} dan la visión de conjunto.
@@ -275,9 +275,7 @@ eventos. La comunicación es de cuatro tipos:
     los botones capturan esas variables locales.
   \item \textbf{Oyentes (\texttt{Consumer<String>} y \texttt{Runnable})}: los selectores
     avisan a \clase{HyperfineParameter} cuando cambia la selección
-    (\lin{Interactive\_Moss.java}{35}), y \clase{ControlesFisicos} avisa a
-    \clase{HyperfineParameter} cuando cambia cualquier control físico
-    (\lin{HyperfineParameter.java}{61}).
+    (\lin{Interactive\_Moss.java}{35}).
   \item \textbf{Getters en el momento del clic}: \emph{Generar espectro} lee los valores
     actuales de \clase{HyperfineParameter} y \clase{RangoVelocidad}, que a su vez
     pregunta a \clase{ControlesFisicos} si está en modo físico. Nada se guarda por
@@ -307,6 +305,7 @@ Interactive_Moss/
 │       ├── Isotope_Selector.java     combo de isótopos
 │       ├── HyperfineParameter.java   panel de parámetros, cambio de modo, diálogo manual
 │       ├── ControlesFisicos.java     panel de controles físicos
+│       ├── ControlesMuestra.java     panel «Muestra»: espesor e inclinación
 │       ├── FisicaMossbauer.java      fórmulas: Debye, Doppler 2.º orden, Brillouin
 │       ├── RangoVelocidad.java       rango del eje X y su diálogo
 │       ├── SpectrumPanel.java        gráfica del espectro (Java2D)
@@ -352,7 +351,7 @@ porque varios constructores leen archivos y los oyentes se disparan al registrar
   \item \textbf{Objetos sin interfaz} (líneas 26--29): \clase{Material\_Selector},
     \clase{Isotope\_Selector}, \clase{HyperfineParameter} y \clase{RangoVelocidad}.
     Al construir \clase{HyperfineParameter} se construye también su campo
-    \texttt{fisicos} (\lin{HyperfineParameter.java}{24}), y el constructor de
+    \texttt{fisicos} (\lin{HyperfineParameter.java}{25}), y el constructor de
     \clase{ControlesFisicos} llama a \metodo{cargarDatos()}: aquí se leen
     \archivo{DatosIsotopos.txt}, \archivo{DebyeMateriales.txt} y
     \archivo{MagnetismoMateriales.txt}.
@@ -369,13 +368,13 @@ porque varios constructores leen archivos y los oyentes se disparan al registrar
   \item \textbf{Gráfica} (líneas 39--40). \metodo{Configuracion.archivoTrabajo} crea la
     carpeta de trabajo si no existe. \metodo{SpectrumPanel.cargarDesdeArchivo} lee el
     \archivo{Spectrum.txt} de una sesión anterior, si lo hay; si no, la gráfica empieza vacía.
-  \item \textbf{Botones} (líneas 43--219). Cada botón recibe un lambda (o una clase
+  \item \textbf{Botones} (líneas 43--220). Cada botón recibe un lambda (o una clase
     anónima) que captura las variables locales de \metodo{main}. No se ejecuta nada
     hasta el clic.
-  \item \textbf{Composición} (líneas 222--255) con \texttt{BoxLayout} y \texttt{BorderLayout}:
+  \item \textbf{Composición} (líneas 223--259) con \texttt{BoxLayout} y \texttt{BorderLayout}:
     gráfica arriba (\texttt{CENTER}); debajo, selectores a la izquierda, parámetros a la
     derecha y la fila de botones.
-  \item \textbf{Ventana} (líneas 257--267): 1000$\times$750 como máximo, sin pasar del
+  \item \textbf{Ventana} (líneas 261--271): 1000$\times$750 como máximo, sin pasar del
     área útil de la pantalla, centrada. Con \metodo{setVisible(true)} Swing arranca el
     hilo de eventos (EDT) y \metodo{main} termina; la aplicación sigue viva mientras la
     ventana esté abierta (\texttt{EXIT\_ON\_CLOSE}).
@@ -423,12 +422,12 @@ al final; la espera ocurre en el hilo del \texttt{SwingWorker}.}
 \begin{enumerate}
   \item \textbf{Validación} (\lin{Interactive\_Moss.java}{45}): si no hay material o
     isótopo seleccionado, se avisa y se sale.
-  \item \textbf{Recogida de parámetros} (líneas 53--67). Se crea un
+  \item \textbf{Recogida de parámetros} (líneas 53--68). Se crea un
     \clase{ModificarScript\_Py} nuevo y se le pasan, uno a uno, los valores de
     \clase{HyperfineParameter}. Los getters deciden qué valor enviar según el modo
     (sección~\ref{sec:hp}): en modo físico, por ejemplo,
     \metodo{getMagneticField()} devuelve el campo efectivo calculado y no el slider.
-  \item \textbf{Paso a segundo plano} (líneas 70--94). El botón se desactiva y cambia
+  \item \textbf{Paso a segundo plano} (líneas 71--95). El botón se desactiva y cambia
     su texto a «Generando\ldots». \metodo{doInBackground()} corre en un hilo del
     \texttt{SwingWorker}: no puede tocar la interfaz, solo esperar al proceso.
   \item \textbf{Construcción del comando} (\lin{ModificarScript\_Py.java}{46}).
@@ -443,7 +442,7 @@ al final; la espera ocurre en el hilo del \texttt{SwingWorker}.}
   \item \textbf{Lado Python} (sección~\ref{sec:engine}). argparse valida las opciones,
     \metodo{comando\_espectro} construye la cadena de objetos de Nexus, calcula y
     escribe \archivo{Spectrum.txt}.
-  \item \textbf{Vuelta al EDT} (\lin{Interactive\_Moss.java}{80}). \metodo{done()} llama
+  \item \textbf{Vuelta al EDT} (\lin{Interactive\_Moss.java}{81}). \metodo{done()} llama
     a \metodo{get()}, que relanza cualquier excepción de \metodo{doInBackground} envuelta
     en una \texttt{ExecutionException}; el código la desenvuelve para mostrar el mensaje
     original. Si todo fue bien, \metodo{actualizarDesdeArchivo} relee el archivo y la
@@ -457,15 +456,15 @@ al final; la espera ocurre en el hilo del \texttt{SwingWorker}.}
     selección y llama a todos los oyentes registrados. El único es
     \metodo{parameterH::setMaterial}.
   \item \metodo{HyperfineParameter.setMaterial} solo reenvía a
-    \metodo{ControlesFisicos.setMaterial} (\lin{HyperfineParameter.java}{143}).
-  \item \metodo{ControlesFisicos.cargarMaterial} (\lin{ControlesFisicos.java}{164})
+    \metodo{ControlesFisicos.setMaterial} (\lin{HyperfineParameter.java}{177}).
+  \item \metodo{ControlesFisicos.cargarMaterial} (\lin{ControlesFisicos.java}{257})
     busca el material en las tablas cargadas al arrancar y rellena $\theta_D$, spin,
     temperatura de orden, campo de saturación y tipo de orden. Si el material no está
     en \archivo{MagnetismoMateriales.txt}, pone spin 0 (no magnético); si no está en
     \archivo{DebyeMateriales.txt}, $\theta_D = 300$\,K.
   \item Cambiar el texto de los campos dispara sus \texttt{DocumentListener}, y al final
-    se llama a \metodo{actualizar()}, que recalcula la línea de resultados y avisa a
-    \clase{HyperfineParameter} (\metodo{actualizarIsotropico}).
+    se llama a \metodo{actualizar()}, que recalcula la línea de resultados y el panel
+    de áreas de los picos.
 \end{enumerate}
 Con el isótopo es igual, pero \metodo{setIsotopo} solo guarda el nombre y llama a
 \metodo{actualizar()}: la energía y la masa se buscan en cada cálculo en
@@ -475,20 +474,30 @@ momento; se leen de los selectores al pulsar \emph{Generar}.
 \subsection{Mover un control físico}
 
 \begin{enumerate}
-  \item Un slider (temperatura, campo externo) avisa con un \texttt{ChangeListener}; un
-    combo (spin, orden, dirección) con un \texttt{ActionListener}; un campo de texto con un
-    \texttt{DocumentListener} en cada pulsación (\lin{ControlesFisicos.java}{140}).
-  \item Todos llaman a \metodo{actualizar()} (\lin{ControlesFisicos.java}{183}), que:
+  \item Un slider (temperatura, campo externo, ángulo del campo, A2/A3, A+/A$-$) avisa con un
+    \texttt{ChangeListener}; un combo (spin, orden) o la casilla «Polvo» con un
+    \texttt{ActionListener}; un campo de texto con un
+    \texttt{DocumentListener} en cada pulsación (\lin{ControlesFisicos.java}{227}).
+  \item Todos llaman a \metodo{actualizar()} (\lin{ControlesFisicos.java}{276}), que:
     \begin{enumerate}
       \item vuelve a leer los tres campos de texto con \metodo{leer()}: si el texto no es
         un número válido, pone el fondo en rojo y conserva el último valor válido;
       \item calcula $f$, la corrección Doppler, $B_\text{int}$ y $B_\text{ef}$ llamando a sus
         propios getters, que llaman a \clase{FisicaMossbauer};
       \item escribe el resumen en \texttt{lblResultado} (HTML de dos líneas);
+      \item llama a \metodo{actualizarAreas()} (\lin{ControlesFisicos.java}{300}): si el campo
+        externo orienta la muestra, desmarca y desactiva «Polvo» (sin olvidar lo que eligió
+        el usuario, guardado en \texttt{polvoElegido}), activa o desactiva los sliders de
+        áreas, pone A2/A3 de acuerdo con el ángulo del campo externo y escribe los ángulos
+        resultantes en \texttt{lblAreas};
       \item ejecuta el \texttt{Runnable} \texttt{alCambiar}, que es
-        \metodo{HyperfineParameter.actualizarIsotropico}: si el campo externo orienta la
-        muestra, desactiva la casilla «Isotrópico».
+        \metodo{HyperfineParameter.actualizarAnguloCampo}: actualiza la caja
+        «Campo–muestra» del panel «Muestra».
     \end{enumerate}
+  \item Con la muestra orientada, A2/A3 y el ángulo del campo externo son la misma cosa: mover
+    A2/A3 mueve el slider del ángulo con \metodo{FisicaMossbauer.anguloSextete}, y mover el
+    ángulo mueve A2/A3 con \metodo{razonSextete}. La bandera \texttt{sincronizando} evita que
+    cada uno vuelva a mover al otro (y que el redondeo haga saltar el slider que se arrastra).
 \end{enumerate}
 Mover un control físico \emph{no recalcula el espectro}: solo actualiza el resumen. El
 espectro cambia al pulsar \emph{Generar}. Todo el cálculo de \metodo{actualizar()} tarda
@@ -496,10 +505,13 @@ unos 0.1\,ms, así que se puede llamar en cada pulsación sin problema.
 
 \subsection{Cambiar de modo (Nexus / físico)}
 
-\metodo{cambiarModo()} (\lin{HyperfineParameter.java}{124}) invierte \texttt{modoFisico},
+\metodo{cambiarModo()} (\lin{HyperfineParameter.java}{163}) invierte \texttt{modoFisico},
 cambia el contenido de \texttt{zonaModo} (un \texttt{JPanel} con \texttt{BorderLayout})
 entre \texttt{panelNexus} y \texttt{panelFisico}, cambia el texto del botón y llama a
 \metodo{revalidate()} y \metodo{repaint()} para que la ventana recoloque los componentes.
+En modo físico, además, oculta los ángulos $\alpha$, $\beta$, $\gamma$ del cuadrupolo
+(\texttt{panelAngulosCuadrupolo}) y la casilla «Isotrópico» (\texttt{checkPanel}), y muestra
+el botón \emph{Áreas de picos}: las áreas de los picos sustituyen a esos controles.
 Los dos paneles existen siempre: cambiar de modo no pierde los valores del otro.
 
 Lo que cambia de verdad es la respuesta de los getters (tabla~\ref{tab:getters}): no hay
@@ -507,11 +519,12 @@ que tocar \clase{Interactive\_Moss} para que el botón \emph{Generar} use un mod
 
 \subsection{Diálogo «Set HF (Manual)»}
 
-\metodo{mostrarDialogoSetHF} (\lin{HyperfineParameter.java}{160}) construye una lista de
+\metodo{mostrarDialogoSetHF} (\lin{HyperfineParameter.java}{194}) construye una lista de
 \texttt{EntradaManual} (un \texttt{record} con etiqueta, slider, divisor y campo de texto).
-La lista depende del modo: en modo físico pide temperatura y campo externo (sliders que
-\clase{ControlesFisicos} expone con visibilidad de paquete, líneas 226--227); en modo
-Nexus, campo magnético y Lamb-Mössbauer. Después:
+La lista depende del modo: en modo físico pide temperatura, campo externo y su ángulo
+(sliders que \clase{ControlesFisicos} expone con visibilidad de paquete, líneas 359--361);
+en modo Nexus, campo magnético, Lamb-Mössbauer y ángulo $\theta$ del campo. En los dos modos
+pide también el espesor y el ángulo de la muestra (de \clase{ControlesMuestra}). Después:
 \begin{enumerate}
   \item muestra un \texttt{JOptionPane} con el formulario; el rango permitido de cada
     campo sale del propio slider (\texttt{getMinimum()/divisor});
@@ -524,7 +537,7 @@ Nexus, campo magnético y Lamb-Mössbauer. Después:
 
 \subsection{«Ajustar isótopo»}
 
-El lambda de \lin{Interactive\_Moss.java}{140} pregunta al selector de materiales
+El lambda de \lin{Interactive\_Moss.java}{141} pregunta al selector de materiales
 (\metodo{getIsotopoDelMaterial(material)}), que la primera vez lee
 \archivo{MaterialIsotopo.txt} y lo guarda en un \texttt{HashMap} (carga perezosa).
 Hay cuatro resultados posibles: no hay tabla (error), el material no tiene isótopo
@@ -536,7 +549,7 @@ dispara los oyentes de cambio de isótopo.
 
 El botón muestra el rango actual (\metodo{RangoVelocidad.descripcion()}). Al pulsarlo,
 \metodo{mostrarDialogo} pide los dos valores en bucle hasta que son válidos o se cancela,
-y devuelve \texttt{true} solo si cambiaron. En ese caso, \lin{Interactive\_Moss.java}{177}
+y devuelve \texttt{true} solo si cambiaron. En ese caso, \lin{Interactive\_Moss.java}{178}
 actualiza el texto del botón y llama a \metodo{botonGenerar.doClick()} para recalcular el
 espectro con el nuevo intervalo. Si ya se está generando, el botón está desactivado y
 \metodo{doClick} no hace nada.
@@ -544,7 +557,7 @@ espectro con el nuevo intervalo. Si ya se está generando, el botón está desac
 \subsection{«Guardar Datos»}
 
 No vuelve a calcular: copia \archivo{Spectrum.txt} de la carpeta de trabajo al destino
-que elija el usuario con \texttt{Files.copy} (\lin{Interactive\_Moss.java}{211}), añadiendo
+que elija el usuario con \texttt{Files.copy} (\lin{Interactive\_Moss.java}{212}), añadiendo
 \archivo{.txt} si el nombre no termina en \archivo{.txt} ni \archivo{.csv}. Lo que se
 guarda es, por tanto, el último espectro \emph{generado}, que puede no corresponder a los
 sliders actuales si se movieron después.
@@ -553,7 +566,7 @@ sliders actuales si se movieron después.
 \label{sec:flujo-interactivo}
 
 \begin{enumerate}
-  \item El \texttt{ActionListener} (\lin{Interactive\_Moss.java}{98}) copia el rango
+  \item El \texttt{ActionListener} (\lin{Interactive\_Moss.java}{99}) copia el rango
     actual en variables locales, para que un cambio posterior no afecte a la ventana ya
     abierta.
   \item Un \texttt{SwingWorker} llama a \metodo{EjecutarInteractivo.run}, que construye
@@ -694,12 +707,12 @@ Estado & Un campo por parámetro (\texttt{material}, \texttt{isotopo},
 Habla con & \clase{Configuracion} (comando base) y \clase{EjecutarPython}. \\
 \end{ficha}
 
-Todos los setters son triviales. \metodo{run(rutaSalida)} (línea 46) une el comando base
+Todos los setters son triviales. \metodo{run(rutaSalida)} (línea 48) une el comando base
 con las opciones en el mismo orden que la tabla de la sección~\ref{sec:cli}; las
 velocidades van con \texttt{=} (\texttt{-{}-velocidad-min=-10.0}) para que argparse no tome
 el signo menos por una opción, y \texttt{-{}-isotropico} se añade solo si es \texttt{true}.
-\emph{No envía} \texttt{-{}-espesor} ni \texttt{-{}-canales}: el motor usa sus valores por
-defecto (5000\,nm y 512 canales).
+Envía \texttt{-{}-espesor} con el espesor que atraviesa el haz (el de la muestra entre el coseno
+de su inclinación, en nm). \emph{No envía} \texttt{-{}-canales}: el motor usa 512.
 
 %----------------------------------------------------------------------
 \subsection{\clase{EjecutarInteractivo}}
@@ -753,20 +766,22 @@ Habla con & \clase{TxT\_Reader} y \clase{Configuracion} para leer los archivos; 
 Papel & El panel «Parámetros Hiperfinos» y, sobre todo, \emph{la fuente de los valores que
   se envían al motor}. Decide, según el modo, si un valor sale de un slider o de
   \clase{ControlesFisicos}. \\
-Estado & Los sliders (líneas 11--19) y la casilla «Isotrópico»; \texttt{fisicos} (la
+Estado & Los sliders (líneas 11--20) y la casilla «Isotrópico»; \texttt{fisicos} (la
   instancia de \clase{ControlesFisicos}); \texttt{modoFisico}; los paneles
-  \texttt{zonaModo}, \texttt{panelNexus} y \texttt{panelFisico}; el botón de modo. \\
-Habla con & \clase{ControlesFisicos} (crea su panel, le reenvía material e isótopo, le
-  pregunta los valores físicos y recibe su aviso de cambio). La lee
+  \texttt{zonaModo}, \texttt{panelNexus}, \texttt{panelFisico}, \texttt{panelAngulosCuadrupolo}
+  y \texttt{checkPanel}; el botón de modo y el de áreas de picos. \\
+Habla con & \clase{ControlesFisicos} (crea su panel y su botón de áreas, le reenvía material
+  e isótopo y le pregunta los valores físicos). La lee
   \clase{Interactive\_Moss} al pulsar \emph{Generar}. \\
 \end{ficha}
 
 \paragraph{Construcción del panel} (\metodo{crearPanelHyperfine}, línea 31). De arriba
-abajo: fila de botones (\emph{Set HF (Manual)} y cambio de modo), \texttt{zonaModo} (que
-contiene \texttt{panelNexus} con campo magnético y Lamb-Mössbauer, o el panel de
+abajo: fila de botones (\emph{Set HF (Manual)}, cambio de modo y, solo en modo físico,
+\emph{Áreas de picos}), \texttt{zonaModo} (que contiene \texttt{panelNexus} con campo
+magnético, Lamb-Mössbauer y ángulo $\theta$ del campo, o el panel de
 \clase{ControlesFisicos}), los sliders comunes y la casilla «Isotrópico». Cada slider se
 crea con \metodo{crearFilaSlider(nombre, min, max, valor, divisor, unidad, padre)}
-(línea 94): una fila con etiqueta, slider y un \texttt{JLabel} que muestra
+(línea 132): una fila con etiqueta, slider y un \texttt{JLabel} que muestra
 \texttt{slider/divisor} y se actualiza con un \texttt{ChangeListener}.
 
 \paragraph{Sliders enteros.} Un \texttt{JSlider} solo admite enteros; el valor real es
@@ -781,6 +796,7 @@ Slider & Clase & Rango del slider & Divisor & Rango real \\
 \midrule
 Campo magnético & \clase{HyperfineParameter} & 0--55 & 1 & 0--55 T (pasos de 1\,T) \\
 Lamb-Mössbauer & \clase{HyperfineParameter} & 0--100 & 100 & 0--1 \\
+Campo $\theta$ & \clase{HyperfineParameter} & 0--1800 & 10 & 0--180° \\
 Isomer shift & \clase{HyperfineParameter} & $-100$--200 & 100 & $-1$--2 mm/s \\
 Quadrupole & \clase{HyperfineParameter} & 0--400 & 100 & 0--4 mm/s \\
 $\alpha$, $\gamma$ / $\beta$ & \clase{HyperfineParameter} & 0--3600 / 0--1800 & 10 & 0--360° / 0--180° \\
@@ -788,11 +804,16 @@ Asimetría $\eta$ & \clase{HyperfineParameter} & 0--100 & 100 & 0--1 \\
 Broadening & \clase{HyperfineParameter} & 100--500 & 100 & factor 1--5 \\
 Temperatura & \clase{ControlesFisicos} & 1--1500 & 1 & 1--1500 K \\
 Campo externo & \clase{ControlesFisicos} & 0--150 & 10 & 0--15 T \\
+Ángulo del campo & \clase{ControlesFisicos} & 0--1800 & 10 & 0--180° \\
+A2/A3 & \clase{ControlesFisicos} & 0--400 & 100 & 0--4 \\
+A+/A$-$ & \clase{ControlesFisicos} & 60--300 & 100 & 0.6--3 \\
+Espesor & \clase{ControlesMuestra} & 1--1000 & 10 & 0.1--100 µm \\
+Ángulo muestra & \clase{ControlesMuestra} & 0--800 & 10 & 0--80° \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{Getters: qué se envía al motor} (líneas 220--247). Es la parte que hay que
+\paragraph{Getters: qué se envía al motor} (líneas 256--290). Es la parte que hay que
 entender para saber qué recibe Nexus:
 
 \begin{table}[H]
@@ -807,20 +828,26 @@ Getter & Modo Nexus & Modo físico \\
   el slider si no hay datos del isótopo (\texttt{NaN}) \\
 \metodo{getIsomerShift()} & slider/100 & slider/100 + \metodo{fisicos.getCorreccionIsomerShift()}
   (si no es \texttt{NaN}) \\
-\metodo{getIsotropic()} & casilla & \texttt{false} si \metodo{fisicos.isOrientado()};
-  si no, la casilla \\
-\metodo{getMagneticTheta()} & 0° & \metodo{fisicos.getCampoTheta()} (0° o 90°) si está
-  orientado; si no, 0° \\
-Cuadrupolo, ángulos, $\eta$, broadening & slider/divisor & igual \\
+\metodo{getIsotropic()} & casilla & \metodo{fisicos.isIsotropico()}: «Polvo» marcado y
+  sin campo externo que oriente la muestra \\
+\metodo{getMagneticTheta()} & slider/10 & \metodo{fisicos.getCampoTheta()}: el ángulo del
+  campo externo si orienta la muestra; si no, el que da A2/A3 (0° en un polvo) \\
+\metodo{getQuadrupoleBeta()} & slider/10 & \metodo{fisicos.getQuadrupoleBeta()}: el que da
+  A+/A$-$ (0° en un polvo) \\
+\metodo{getQuadrupoleAlpha()}, \metodo{getQuadrupoleGamma()} & slider/10 & 0° \\
+Cuadrupolo, $\eta$, broadening & slider/divisor & igual \\
+\metodo{getEspesor()} & \multicolumn{2}{l}{\metodo{muestra.getEspesorEfectivoNm()}: espesor$/\cos\psi$ en nm, en los dos modos} \\
 \bottomrule
 \end{tabularx}
 \caption{Valor que devuelve cada getter según el modo.}
 \label{tab:getters}
 \end{table}
 
-\paragraph{Otros métodos.} \metodo{cambiarModo()} (124), \metodo{actualizarIsotropico()}
-(135, el oyente de \clase{ControlesFisicos}), \metodo{setMaterial}/\metodo{setIsotopo}
-(143--144, reenvío) y \metodo{mostrarDialogoSetHF} (160), descritos en la
+\paragraph{Otros métodos.} \metodo{crearPanelMuestra()} (116, crea el panel «Muestra» de
+\clase{ControlesMuestra} y conecta su oyente), \metodo{actualizarAnguloCampo()} (127, pasa a
+\clase{ControlesMuestra} el ángulo del campo con el haz: el externo en modo físico, «Campo
+$\theta$» en el otro), \metodo{cambiarModo()} (163), \metodo{setMaterial}/\metodo{setIsotopo}
+(177--178, reenvío) y \metodo{mostrarDialogoSetHF} (194), descritos en la
 sección~\ref{sec:flujos}.
 
 %----------------------------------------------------------------------
@@ -828,16 +855,19 @@ sección~\ref{sec:flujos}.
 
 \begin{ficha}
 Papel & El panel «Muestra y entorno» y el cálculo de los parámetros de Nexus a partir de
-  la temperatura, las propiedades del cristal y el campo externo. \\
-Estado & Tres tablas cargadas al construirse (líneas 42--44):
-  \texttt{datosIsotopos} (isótopo \flecha\ \{energía en eV, masa en u\}),
+  la temperatura, las propiedades del cristal, el campo externo y las áreas de los picos. \\
+Estado & Tres tablas cargadas al construirse (líneas 49--51):
+  \texttt{datosIsotopos} (isótopo \flecha\ \{energía en eV, masa en u, y los spins
+  fundamental y excitado si el archivo los trae\}),
   \texttt{debyeMateriales} (material \flecha\ $\theta_D$) y \texttt{magnetismo}
   (material \flecha\ \{spin, $T$ de orden, $B_\text{hf}(0)$, tipo\}); el material y el
   isótopo actuales; los widgets; los últimos valores válidos de los tres campos de texto
-  (líneas 61--63); el oyente \texttt{alCambiar}. \\
+  (líneas 78--80); \texttt{anguloMuestra} (la inclinación del panel «Muestra»);
+  el oyente \texttt{alCambiar}; \texttt{polvoElegido} (la casilla «Polvo» tal como la dejó el usuario) y
+  \texttt{sincronizando} (evita el bucle A2/A3 $\leftrightarrow$ ángulo del campo). \\
 Habla con & \clase{FisicaMossbauer} (fórmulas), \clase{TxT\_Reader} y
-  \clase{Configuracion} (archivos), y su dueño \clase{HyperfineParameter} a través de
-  \texttt{alCambiar}. \\
+  \clase{Configuracion} (archivos). Su dueño \clase{HyperfineParameter} le pide los valores,
+  le pasa la inclinación de la muestra y recibe su aviso de cambio (\texttt{alCambiar}). \\
 \end{ficha}
 
 \begin{table}[H]
@@ -847,24 +877,38 @@ Habla con & \clase{FisicaMossbauer} (fórmulas), \clase{TxT\_Reader} y
 \toprule
 Método (línea) & Qué hace \\
 \midrule
-\metodo{crearPanel()} (69) & Sliders de temperatura y campo externo, cuadrícula 3$\times$4 con
-  $\theta_D$, spin, $T$ de orden, $B_\text{hf}(0)$, tipo de orden y dirección del campo, y la
-  línea de resultados. Registra los oyentes y llama a \metodo{cargarMaterial()}. \\
-\metodo{setMaterial}, \metodo{setIsotopo} (153, 158) & Guardan la selección; el primero
+\metodo{crearPanel()} (86) & Sliders de temperatura, campo externo y su ángulo con el haz (0--180°),
+  cuadrícula con $\theta_D$, spin, $T$ de orden, $B_\text{hf}(0)$ y tipo de orden, la
+  línea de resultados y el panel de áreas (oculto). Registra los oyentes y llama a
+  \metodo{cargarMaterial()}. \\
+\metodo{crearPanelAreas()} (155) & Casilla «Polvo» y sliders A2/A3 y A+/A$-$, con la línea
+  que muestra los ángulos resultantes. \\
+\metodo{crearBotonAreas()} (200) & Botón conmutador que muestra u oculta el panel de áreas;
+  lo coloca \clase{HyperfineParameter} en su fila de botones. \\
+\metodo{setMaterial}, \metodo{setIsotopo} (235, 240) & Guardan la selección; el primero
   rellena los campos del cristal. \\
-\metodo{cargarMaterial()} (164) & Copia los valores de las tablas a los widgets (editables). \\
-\metodo{actualizar()} (183) & Relee los campos, recalcula y muestra el resumen, avisa al dueño. \\
-\metodo{leer(campo, anterior, positivo)} (207) & Número del campo o el valor anterior (y fondo rojo). \\
-\metodo{getTemperatura()}, \metodo{getCampoExterno()} (223, 228) & Valores de los sliders en K y T. \\
-\metodo{getLambMoessbauer()} (231) & $f(T)$ de Debye, o \texttt{NaN} sin datos del isótopo. \\
-\metodo{getCorreccionIsomerShift()} (238) & $\delta_\text{SOD}(T)-\delta_\text{SOD}(300\,\text{K})$
+\metodo{setAnguloMuestra()}, \metodo{setAlCambiar()} (246, 252) & Inclinación de la muestra
+  (recalcula) y oyente de cambios. \\
+\metodo{cargarMaterial()} (257) & Copia los valores de las tablas a los widgets (editables). \\
+\metodo{actualizar()} (276) & Relee los campos, recalcula y muestra el resumen y las áreas; avisa al dueño. \\
+\metodo{actualizarAreas()} (300) & Estado de la casilla «Polvo» y de los sliders de áreas,
+  sincronización A2/A3 $\leftrightarrow$ ángulo y aviso si el isótopo no es 1/2\,\flecha\,3/2. \\
+\metodo{leer(campo, anterior, positivo)} (340) & Número del campo o el valor anterior (y fondo rojo). \\
+\metodo{getTemperatura()}, \metodo{getCampoExterno()}, \metodo{getAnguloCampoExterno()}
+  (356, 362, 363) & Valores de los sliders en K, T y grados. \\
+\metodo{getLambMoessbauer()} (366) & $f(T)$ de Debye, o \texttt{NaN} sin datos del isótopo. \\
+\metodo{getCorreccionIsomerShift()} (373) & $\delta_\text{SOD}(T)-\delta_\text{SOD}(300\,\text{K})$
   en mm/s, o \texttt{NaN}. \\
-\metodo{getCampoInterno()} (256) & $B_\text{hf}(0)\,m(T)$ con la imanación de campo medio. \\
-\metodo{getCampoEfectivo()} (268) & Combina interno y externo según el tipo de orden. \\
-\metodo{isOrientado()} (280) & \texttt{true} si hay campo externo, salvo en un
+\metodo{getCampoInterno()} (391) & $B_\text{hf}(0)\,m(T)$ con la imanación de campo medio. \\
+\metodo{getCampoEfectivo()} (403) & Combina interno y externo según el tipo de orden. \\
+\metodo{isOrientado()} (415) & \texttt{true} si hay campo externo, salvo en un
   antiferromagnético ordenado. \\
-\metodo{getCampoTheta()} (285) & 0° (paralelo al haz) o 90° (perpendicular). \\
-\metodo{cargarDatos()}, \metodo{leerPares()} (291, 318) & Lectura de los archivos
+\metodo{isIsotropico()} (420) & «Polvo» marcado y la muestra sin orientar. \\
+\metodo{getCampoTheta()} (433) & Ángulo del campo externo si orienta la muestra; si no, el
+  que da A2/A3 con la normal más la inclinación de la muestra, o 0° en un polvo. \\
+\metodo{getQuadrupoleBeta()} (440) & Ángulo $\beta$ del EFG que da A+/A$-$ con la normal más
+  la inclinación de la muestra, o 0° en un polvo. \\
+\metodo{cargarDatos()}, \metodo{leerPares()} (453, 485) & Lectura de los archivos
   \texttt{clave=valor} (ignora líneas vacías y \texttt{\#}). \\
 \bottomrule
 \end{tabularx}
@@ -878,30 +922,71 @@ resultados muestra «f sin datos del isótopo».
 \end{nota}
 
 %----------------------------------------------------------------------
+\subsection{\clase{ControlesMuestra}}
+
+\begin{ficha}
+Papel & El panel «Muestra» de la columna izquierda, común a los dos modos: espesor de la
+  muestra, ángulo $\psi$ de su normal con el haz y caja de solo lectura con el ángulo entre
+  el campo magnético y la muestra. \\
+Estado & Dos sliders, la etiqueta del espesor atravesado, la caja de texto y el oyente
+  \texttt{alCambiar}. \\
+Habla con & Su dueño \clase{HyperfineParameter}, que lo crea, le pasa el ángulo del campo y le
+  pide el espesor; a través de él, \clase{ControlesFisicos} recibe $\psi$. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \metodo{crearPanel()} (línea 28): el panel no crece más que su altura preferida
+    (\metodo{getMaximumSize}), para que la columna izquierda no estire la caja de texto.
+  \item \metodo{mostrarAnguloCampo(anguloCampoHaz)} (línea 102): con el campo y la normal en el
+    mismo plano que el haz, el ángulo con la normal es $|\theta_\text{campo} - \psi|$ y con el
+    plano, $90° - \min(a, 180° - a)$.
+  \item \metodo{getEspesorNm()}, \metodo{getAngulo()}, \metodo{getEspesorEfectivoNm()} (114--118):
+    espesor nominal en nm, $\psi$ en grados y $d/\cos\psi$.
+\end{itemize}
+Qué hace $\psi$ depende del modo. En los dos, el haz atraviesa $d/\cos\psi$. En modo físico,
+además, la textura (A2/A3 y A+/A$-$ sin campo externo que oriente la muestra) se define respecto
+a la normal y gira con la muestra: el campo hiperfino queda a $\theta_s + \psi$ del haz y el eje
+del EFG a $\beta_s + \psi$ (todo en el plano $xz$, con $\varphi = \gamma = 0$; se comprobó que en
+Nexus $\varphi$ y $\gamma$ usan los mismos ejes). Un campo externo es del laboratorio: no gira.
+En modo Nexus los ángulos son los del haz tal cual y $\psi$ solo cambia el espesor.
+
+%----------------------------------------------------------------------
 \subsection{\clase{FisicaMossbauer}}
 
 \begin{ficha}
 Papel & Las fórmulas físicas, sin nada de interfaz: factor de Lamb-Mössbauer y Doppler de
-  segundo orden en el modelo de Debye, e imanación de campo medio. \\
+  segundo orden en el modelo de Debye, imanación de campo medio y relación entre las áreas de
+  los picos y los ángulos con el haz. \\
 Estado & Solo constantes físicas (CODATA). Clase \texttt{final} con métodos estáticos. \\
 Habla con & Nadie; la usa \clase{ControlesFisicos}. \\
 \end{ficha}
 
 \begin{itemize}
-  \item \metodo{lambMoessbauer(temperatura, debye, energiaEv, masaU)} (línea 21): $f(T)$ con
+  \item \metodo{lambMoessbauer(temperatura, debye, energiaEv, masaU)} (línea 22): $f(T)$ con
     $E_R = E^2/2Mc^2$. Los argumentos son temperatura (K), temperatura de Debye (K),
     energía de la transición (eV) y masa (u).
-  \item \metodo{dopplerSegundoOrden(temperatura, debye, masaU)} (línea 35): $\delta_\text{SOD}$ en mm/s.
-  \item \metodo{imanacionReducida(temperatura, temperaturaOrden, spin)} (línea 48): resuelve
+  \item \metodo{dopplerSegundoOrden(temperatura, debye, masaU)} (línea 36): $\delta_\text{SOD}$ en mm/s.
+  \item \metodo{imanacionReducida(temperatura, temperaturaOrden, spin)} (línea 49): resuelve
     $m = B_S\big(\tfrac{3S}{S+1}\tfrac{T_c}{T}m\big)$ por bisección (100 iteraciones)
     entre $10^{-12}$ y 1. Devuelve 0 si $S\le 0$ o $T\ge T_c$, y 1 si $T\le 0$.
-  \item Auxiliares privados: \metodo{brillouin} (62), \metodo{coth} (68, con la serie
-    $1/x + x/3$ para $x$ pequeño), \metodo{integral} (74, Simpson con 2000 pasos y límite
+  \item \metodo{razonSextete(theta)} (línea 68) y su inversa \metodo{anguloSextete(razon)}
+    (línea 74): $x = 4\sin^2\theta/(1+\cos^2\theta)$ y $\cos^2\theta = (4-x)/(4+x)$,
+    con $\theta$ entre 0 y 90°.
+  \item \metodo{anguloDoblete(razon)} (línea 84): ángulo $\beta$ del eje principal del EFG
+    ($\eta=0$) con el haz para una razón $r = A_+/A_-$ entre la línea $\pm3/2$ y la
+    $\pm1/2$: $r = 3(1+\cos^2\beta)/(5-3\cos^2\beta)$, de donde
+    $\cos^2\beta = (5r-3)/(3(1+r))$; $r$ va de 0.6 ($\beta=90°$) a 3 ($\beta=0$).
+  \item Auxiliares privados: \metodo{brillouin} (91), \metodo{coth} (97, con la serie
+    $1/x + x/3$ para $x$ pequeño), \metodo{integral} (103, Simpson con 2000 pasos y límite
     superior recortado a 60, donde el integrando ya es despreciable) e \metodo{integrando}
-    (85, con el límite correcto en $x=0$).
+    (114, con el límite correcto en $x=0$).
 \end{itemize}
-Las fórmulas son las de \texttt{nexus.theory} y coinciden con ellas con diferencias menores
-que $10^{-7}$. El significado físico de cada una está en el informe técnico.
+Las fórmulas de Debye son las de \texttt{nexus.theory} y coinciden con ellas con diferencias
+menores que $10^{-7}$. Las de las áreas valen para una transición dipolar 1/2\,\flecha\,3/2
+($^{57}$Fe, $^{119}$Sn, \ldots) en una muestra delgada; se comprobaron con espectros
+de Nexus de 5\,nm de hierro (A2/A3 = 0.04, 1.93 y 3.72 a 0°, 54.7° y 90°; A+/A$-$ = 2.86,
+1.00 y 0.61 a $\beta$ = 0°, 54.7° y 90°, algo por debajo de 0, 2 y 4 por la saturación y
+el solapamiento de las colas). El significado físico de cada una está en el informe técnico.
 
 %----------------------------------------------------------------------
 \subsection{\clase{RangoVelocidad}}
@@ -1012,8 +1097,10 @@ distinto de 0, y Java muestra sus últimas 15 líneas.
   \item \archivo{MaterialIsotopo.txt}: para cada material, el isótopo de biblioteca cuya
     etiqueta (\texttt{isotope}) coincide con la del material. Se construye primero el mapa
     etiqueta \flecha\ nombre (\texttt{nombres}).
-  \item \archivo{DatosIsotopos.txt}: energía y masa de cada isótopo
-    (\texttt{isotopo.energy}, \texttt{isotopo.mass}, con \texttt{repr} para no perder cifras).
+  \item \archivo{DatosIsotopos.txt}: energía, masa y spins de cada isótopo
+    (\texttt{isotopo.energy}, \texttt{isotopo.mass}, \texttt{spin\_ground},
+    \texttt{spin\_excited}, con \texttt{repr} para no perder cifras). Si la versión de
+    Nexus no tiene los spins, la línea lleva solo energía y masa.
   \item \archivo{DebyeMateriales.txt}: para cada material con isótopo y con
     $0 < f < 1$, la $\theta_D$ que cumple
     $f_\text{Debye}(300\,\text{K},\theta_D) = f_\text{Nexus}$, resuelta con
@@ -1218,8 +1305,8 @@ Archivo & Quién lo escribe & Formato y uso \\
   el selector filtra \texttt{\_\_*}, \texttt{clib}, \texttt{none}, \ldots \\
 \archivo{MaterialIsotopo.txt} & \texttt{listar} & \texttt{material=isótopo}. Usado por
   \emph{Ajustar isótopo}. \\
-\archivo{DatosIsotopos.txt} & \texttt{listar} & \texttt{isótopo=energía\_eV;masa\_u}
-  (p.\,ej. \texttt{Fe57=14412.497;56.9353933}). \\
+\archivo{DatosIsotopos.txt} & \texttt{listar} & \texttt{isótopo=energía\_eV;masa\_u;spin\_g;spin\_e}
+  (p.\,ej. \texttt{Fe57=14412.497;56.9353933;0.5;1.5}); sin los dos spins también se lee. \\
 \archivo{DebyeMateriales.txt} & \texttt{listar} & \texttt{material=}$\theta_D$ en K
   (p.\,ej. \texttt{Fe=435.4}). \\
 \archivo{MagnetismoMateriales.txt} & a mano & \texttt{material=S;T\_orden;B\_hf(0K);tipo}
@@ -1319,16 +1406,19 @@ Magnitud & Fórmula & Código \\
 \midrule
 Factor de Lamb-Mössbauer &
   $\exp\!\big[-\tfrac{6E_R}{k_B\theta_D}\big(\tfrac14+(\tfrac{T}{\theta_D})^2\!\int_0^{\theta_D/T}\!\tfrac{x\,dx}{e^x-1}\big)\big]$ &
-  \lin{FisicaMossbauer.java}{21} \\
+  \lin{FisicaMossbauer.java}{22} \\
 Doppler de 2.º orden &
   $-\tfrac{9k_B\theta_D}{16Mc}\big[1+8(\tfrac{T}{\theta_D})^4\!\int_0^{\theta_D/T}\!\tfrac{x^3dx}{e^x-1}\big]$ &
-  \lin{FisicaMossbauer.java}{35}; referido a 300\,K en \lin{ControlesFisicos.java}{238} \\
+  \lin{FisicaMossbauer.java}{36}; referido a 300\,K en \lin{ControlesFisicos.java}{373} \\
 Imanación reducida & $m=B_S\big(\tfrac{3S}{S+1}\tfrac{T_c}{T}m\big)$ &
-  \lin{FisicaMossbauer.java}{48} \\
-Campo interno & $B_\text{hf}(0)\,m(T)$ & \lin{ControlesFisicos.java}{256} \\
+  \lin{FisicaMossbauer.java}{49} \\
+Campo interno & $B_\text{hf}(0)\,m(T)$ & \lin{ControlesFisicos.java}{391} \\
 Campo efectivo & ferro: $|B_\text{int}-B_\text{ext}|$; antiferro: $\sqrt{B_\text{int}^2+B_\text{ext}^2}$;
-  sin orden: $B_\text{ext}$ & \lin{ControlesFisicos.java}{268} \\
-Orientación & orientado si $B_\text{ext}>0$ (salvo antiferro ordenado) & \lin{ControlesFisicos.java}{280} \\
+  sin orden: $B_\text{ext}$ & \lin{ControlesFisicos.java}{403} \\
+Orientación & orientado si $B_\text{ext}>0$ (salvo antiferro ordenado) & \lin{ControlesFisicos.java}{415} \\
+A2/A3 del sextete & $x = 4\sin^2\theta/(1+\cos^2\theta)$ & \lin{FisicaMossbauer.java}{68} \\
+A+/A$-$ del doblete & $r = 3(1+\cos^2\beta)/(5-3\cos^2\beta)$ & \lin{FisicaMossbauer.java}{84} \\
+Espesor atravesado & $d/\cos\psi$ & \lin{ControlesMuestra.java}{118} \\
 $\theta_D$ de cada material & $f_\text{Debye}(300\,\text{K},\theta_D)=f_\text{Nexus}$ &
   \archivo{moss\_engine.py}, \metodo{comando\_listar} \\
 \bottomrule
@@ -1488,7 +1578,7 @@ cuatro capas que todos los demás:
   \item \clase{HyperfineParameter}: slider con \metodo{crearFilaSlider(\ldots)} y getter
     (que decida qué devolver en cada modo, si aplica).
   \item \clase{Interactive\_Moss}: \texttt{mdSpy.setMagneticPhi(parameterH.getMagneticPhi());}
-    en la acción de \emph{Generar} (junto a las líneas 56--67).
+    en la acción de \emph{Generar} (junto a las líneas 56--68).
   \item Probar el motor solo y después desde la interfaz.
 \end{enumerate}
 
@@ -1561,6 +1651,17 @@ No hay pruebas automáticas en el repositorio. Las comprobaciones hechas en la r
     directo: diferencia máxima 0.0014 (redondeo del campo a 0.1\,T).
   \item Ventana interactiva y Java en un servidor X virtual
     (\texttt{xvfb-run}), manejando los componentes reales.
+  \item Áreas de los picos: espectros de Nexus de 5\,nm de hierro dan A2/A3 = 0.04, 1.93 y 3.72
+    con el campo a 0°, 54.7° y 90°, y A+/A$-$ = 2.86, 1.00 y 0.61 con el EFG a esos ángulos
+    (la saturación y las colas los dejan algo por debajo de 0, 2, 4 y 3, 1, 0.6).
+  \item Ejes de Nexus: campo y EFG paralelos a $x$ ($\varphi=\gamma=0$) y paralelos a $y$
+    ($\varphi=\gamma=90°$) dan el mismo espectro; cruzados, no. Por eso se puede girar la
+    muestra sumando $\psi$ a los dos ángulos polares.
+  \item Lógica de los controles físicos sin ventana: \texttt{isotropic}, $\theta$ y $\beta$
+    enviados en polvo, con textura, con campo externo y al quitarlo; sincronización A2/A3
+    $\leftrightarrow$ ángulo del campo (A2/A3 = 2 pone el campo a 54.7°).
+  \item Espesor desde la interfaz (Fe, 33\,T, polvo): A1/A3 = 2.95, 2.77, 2.30 y 1.84 con 0.1,
+    5, 25 y 100\,µm.
 \end{itemize}
 Para reproducir la prueba de la interfaz sin pantalla:
 \begin{lstlisting}[language=bash]
@@ -1583,8 +1684,9 @@ xvfb-run -a -s "-screen 0 1280x900x24" java -Dmoss.trabajo=/tmp/trabajo \
     $I(v')$ se dibuja en $v'$, los puntos caen sobre la curva ideal y el efecto no se ve; para
     simular un transductor no lineal habría que dibujar $I(v')$ frente a las velocidades
     nominales \texttt{velocidades}.
-  \item \textbf{Espesor distinto}: el motor usa 5000\,nm por defecto y la ventana interactiva
-    3000\,nm, así que los mismos parámetros dan líneas de distinta profundidad en las dos ventanas.
+  \item \textbf{Espesor distinto}: el panel «Muestra» empieza en 5\,µm (lo que usaba el motor),
+    pero la ventana interactiva usa siempre 3000\,nm y no recibe el espesor ni la inclinación,
+    así que los mismos parámetros dan líneas de distinta profundidad en las dos ventanas.
     Los valores iniciales también difieren (isomer shift 0 frente a 0.35\,mm/s; isotrópico sí
     frente a no).
   \item \textbf{Unidad del broadening}: las etiquetas dicen «mm/s», pero Nexus lo interpreta como
@@ -1595,8 +1697,15 @@ xvfb-run -a -s "-screen 0 1280x900x24" java -Dmoss.trabajo=/tmp/trabajo \
     (sección~\ref{sec:arranque}).
   \item El isótopo inicial (Dy161) no corresponde al material inicial (Ag); hay que
     usar \emph{Ajustar isótopo}.
-  \item En modo físico, la casilla «Isotrópico» queda desactivada pero marcada
-    cuando el campo orienta la muestra (el valor que se envía es \texttt{false}).
+  \item Las áreas de los picos usan las fórmulas de una transición 1/2\,\flecha\,3/2 en
+    muestra delgada. Con otros isótopos (la interfaz lo avisa) solo fijan los ángulos, y con
+    una muestra gruesa la saturación acerca las razones a 1: A1/A3 solo se cambia con el
+    espesor (o la inclinación). Con $\eta > 0$, la razón A+/A$-$ es aproximada.
+  \item La caja «Campo–muestra» supone el campo, la normal y el haz en un mismo plano, y en modo
+    Nexus la inclinación no gira los ángulos del campo ni del EFG (son los del haz).
+  \item Con la muestra orientada por textura (sin «Polvo»), A2/A3 y A+/A$-$ fijan a la vez el
+    ángulo entre el campo y el eje del EFG, que en una interacción combinada mueve las
+    líneas además de cambiar sus áreas. En un polvo se usa campo paralelo al EFG.
   \item \clase{SpectrumPanel} divide por $(\max-\min)$: un espectro completamente plano
     (material sin isótopo resonante) produce una escala infinita y la curva no se dibuja bien.
   \item Avisos menores de \texttt{javac -Xlint} (comentarios de documentación

@@ -176,6 +176,16 @@ el campo perpendicular, $x=4$; si los campos de la muestra apuntan en todas las
 direcciones (polvo sin imanar, opción \emph{Isotrópico}), el promedio da $x=2$, la
 proporción típica $3:2:1:1:2:3$.
 
+En un doblete cuadrupolar ocurre algo parecido con el ángulo $\beta$ entre el eje principal
+del gradiente de campo eléctrico y el haz~\cite{greenwood,gutlich}: la razón entre las áreas
+de la línea $\pm3/2$ y la $\pm1/2$ es
+\begin{equation}
+  r = \frac{A_+}{A_-} = \frac{3(1+\cos^2\beta)}{5-3\cos^2\beta},
+\end{equation}
+que va de 3 ($\beta=0$) a 0.6 ($\beta=90°$) y vale 1 en un polvo o a $\beta=54.7°$.
+Programas de ajuste como Recoil trabajan directamente con estas razones de áreas; los
+controles físicos las ofrecen igual y las traducen en los ángulos que necesita Nexus.
+
 Los parámetros hiperfinos no dependen del aparato sino de la muestra y de sus
 condiciones (temperatura, campo aplicado). Los controles físicos calculan algunos de
 ellos a partir de esas condiciones en lugar de pedirlos directamente.
@@ -378,11 +388,43 @@ distingue tres casos:
     $B_\mathrm{ef} = B_\mathrm{ext}$.
 \end{itemize}
 Además, cuando el campo externo fija la dirección del campo en el núcleo, la muestra
-deja de ser isotrópica: el programa desactiva la opción \emph{Isotrópico} y usa el
-ángulo elegido (paralelo o perpendicular al haz), lo que cambia las intensidades de
-las líneas según la fórmula de $x$ anterior. Con 5\,T paralelos al haz, el sextete
+deja de ser un polvo: el programa desactiva la opción \emph{Polvo} y usa el ángulo
+elegido para el campo externo (de 0 a 90° respecto al haz), lo que cambia las
+intensidades de las líneas según la fórmula de $x$ anterior. Con 5\,T paralelos al haz, el sextete
 del hierro pierde las líneas 2 y 5 y muestra cuatro líneas, como se ve en la
 verificación (sección~\ref{sec:verificacion}).
+
+\subsection{El espesor de la muestra y la saturación}
+
+Las razones de áreas anteriores valen para una muestra delgada, en la que cada línea absorbe
+en proporción a su intensidad. En una muestra gruesa, el centro de las líneas más intensas
+deja pasar casi nada: por mucho que crezca la intensidad, ya no absorbe más. Esta
+\emph{saturación}~\cite{greenwood,gutlich} achata y ensancha las líneas intensas, y sus áreas
+crecen menos que las de las débiles, así que las razones se acercan a 1. Es la forma de
+cambiar A1/A3, que la geometría fija en 3.
+
+Con hierro natural en polvo (2.1\,\% de $^{57}$Fe) y 33\,T, el motor da:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rccc@{}}
+\toprule
+Espesor & Profundidad de la línea 1 & A1/A3 & A2/A3 \\
+\midrule
+0.1\,µm & 0.4\,\% & 2.95 & 1.93 \\
+5\,µm & 18\,\% & 2.77 & 1.87 \\
+25\,µm & 55\,\% & 2.30 & 1.68 \\
+100\,µm & 81\,\% & 1.84 & 1.43 \\
+\bottomrule
+\end{tabular}
+\caption{Razones de áreas del sextete del hierro según el espesor (áreas integradas sobre
+cada línea; en el límite delgado no llegan a 3 y 2 por las colas que se solapan).}
+\end{table}
+
+Inclinar la muestra un ángulo $\psi$ respecto al haz alarga el camino del haz dentro de
+ella a $d/\cos\psi$, con el mismo efecto que un espesor mayor. Si la muestra tiene textura
+(los campos o los gradientes apuntan en una dirección fija del cristal), además giran con
+ella y cambian A2/A3 y A+/A$-$; un campo externo, en cambio, es del laboratorio y no gira.
 
 \subsection{Cómo se combinan los controles}
 
@@ -490,14 +532,30 @@ velocidades (también asimétrico, por ejemplo $-4$ a $6$\,mm/s). Lo usan
 
 \paragraph{Controles físicos.} Un botón alterna entre los parámetros de Nexus en
 bruto y unos controles que describen la muestra y su entorno: temperatura (1 a
-1500\,K), campo externo (0 a 15\,T) y su dirección respecto al haz, y las
+1500\,K), campo externo (0 a 15\,T) y su ángulo con el haz (0 a 90°), y las
 propiedades del cristal (temperatura de Debye, spin, temperatura de orden, campo
 hiperfino a 0\,K y tipo de orden), que se rellenan al elegir el material y se pueden
 editar. A partir de ellos el programa calcula el factor de Lamb-Mössbauer, la
 corrección Doppler de segundo orden del isomer shift y el campo efectivo en el núcleo,
 como se explica en la sección~\ref{sec:fisica}. Una línea bajo los controles muestra
-los valores resultantes. El diálogo \emph{Set HF (Manual)} pide la temperatura y el
-campo externo cuando están activos los controles físicos.
+los valores resultantes. El diálogo \emph{Set HF (Manual)} pide la temperatura, el
+campo externo y su ángulo cuando están activos los controles físicos.
+
+\paragraph{Áreas de los picos.} Con los controles físicos, un botón \emph{Áreas de picos}
+muestra, como en Recoil, la razón A2/A3 del sextete (0 a 4) y la A+/A$-$ del doblete (0.6 a
+3), o la opción \emph{Polvo} (3:2:1 y doblete simétrico). Sustituyen a la casilla
+\emph{Isotrópico} y a los ángulos de Euler del cuadrupolo, que en ese modo se ocultan: el
+programa calcula con las fórmulas de la sección~\ref{sec:fisica} el ángulo del campo y el
+del gradiente de campo eléctrico que dan esas razones. Si el campo externo orienta la
+muestra, A2/A3 queda ligada al ángulo del campo externo: mover uno mueve el otro. En los
+controles de Nexus se añade el ángulo $\theta$ del campo con el haz, que antes era siempre 0.
+
+\paragraph{Panel «Muestra».} En la columna izquierda, igual para los dos modos: espesor de la
+muestra (0.1 a 100\,µm; antes fijo en 5\,µm), ángulo de su normal con el haz (0 a 80°) y una
+caja con el ángulo entre el campo magnético (el externo en los controles físicos, el de Nexus
+en los otros) y la normal de la muestra, porque los dos se mueven por separado. El ángulo
+del campo externo va ahora de 0 a 180°. El espesor permite cambiar A1/A3 por saturación,
+como se explica en la sección~\ref{sec:fisica}.
 
 \subsection{Organización del proyecto}
 \begin{itemize}
@@ -522,6 +580,8 @@ Commit & Descripción \\
 \commit{07bd258} & Elimina restos de desarrollo de la carpeta \archivo{python} \\
 \commit{abc6654} & Controles físicos \\
 \commit{8c8cfbc} & Diálogo «Set HF (Manual)» según el modo \\
+\commit{b96858e}, \commit{cdc0d41} & Informe técnico y guía técnica \\
+\commit{b73f2a4} & Áreas de picos, ángulo del campo y panel «Muestra» \\
 \bottomrule
 \end{tabular}
 \caption{Commits de la revisión, en orden.}
@@ -549,6 +609,15 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
     respondiendo; el eje X se mantiene fijo al mover los sliders.
   \item \textbf{Diálogo manual}: valores aplicados en los dos modos, redondeo
     correcto y rechazo de valores fuera de rango sin aplicar nada.
+  \item \textbf{Áreas de los picos}: en espectros de Nexus de una capa delgada de
+    hierro (5\,nm), las razones siguen las fórmulas de la sección~\ref{sec:fisica}:
+    A2/A3 = 0.04, 1.93 y 3.72 con el campo a 0°, 54.7° y 90° del haz, y A+/A$-$ = 2.86,
+    1.00 y 0.61 con el gradiente a esos ángulos. La pequeña diferencia con los valores
+    ideales viene de la saturación residual y de las colas de las líneas.
+  \item \textbf{Espesor}: desde la interfaz, A1/A3 baja de 2.95 a 1.84 al pasar de
+    0.1 a 100\,µm (tabla de la sección~\ref{sec:fisica}).
+  \item \textbf{Panel «Muestra»}: con el campo a 60° y la muestra a 20°, la caja marca
+    40° con la normal; el espesor atravesado es $d/\cos\psi$.
 \end{itemize}
 
 %======================================================================
@@ -696,7 +765,11 @@ ventana \emph{Interactive}.
     antiparalelos a la imanación total, de modo que en ese sitio el campo aplicado
     debería \emph{sumarse}~\cite{greenwood,gutlich}. Como \archivo{MagnetismoMateriales.txt} describe la
     magnetita con el sitio A, sus espectros con campo externo no son fiables.
-  \item \textbf{Ventana Interactive}: no tiene controles físicos; usa sus sliders propios.
+  \item \textbf{Ventana Interactive}: no tiene controles físicos ni recibe el espesor o la
+    inclinación de la muestra; usa sus sliders propios y 3000\,nm fijos.
+  \item \textbf{Áreas de los picos}: las fórmulas son las de una transición 1/2\,$\rightarrow$\,3/2
+    ($^{57}$Fe, $^{119}$Sn); con otros isótopos solo fijan ángulos. A1/A3 solo cambia
+    con el espesor. La caja «Campo–muestra» supone el campo, la normal y el haz en un plano.
   \item \textbf{Sin pruebas automáticas}: las verificaciones fueron manuales o
     con scripts temporales.
   \item \textbf{Detalles menores}: \archivo{pom.xml} mínimo (el build real son los
@@ -719,7 +792,8 @@ ventana \emph{Interactive}.
   \item Revisar y ampliar \archivo{MagnetismoMateriales.txt} con valores
     bibliográficos, considerar materiales con varios sitios y añadir el signo del
     campo externo por subred en los ferrimagnéticos.
-  \item Valorar los controles físicos en la ventana interactiva.
+  \item Valorar los controles físicos en la ventana interactiva y pasarle el espesor y la
+    inclinación de la muestra.
   \item Al arrancar, seleccionar automáticamente el isótopo del material.
 \end{enumerate}
 
