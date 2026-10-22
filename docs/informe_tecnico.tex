@@ -46,7 +46,9 @@
 una interfaz gráfica en Java Swing y un motor de cálculo en Python que usa la
 biblioteca Nexus (núcleo en C++). Este informe explica la física en la que se
 basan los controles físicos del programa (temperatura, vibraciones del cristal
-según el modelo de Debye, orden magnético y campo externo), resume el estado del
+según el modelo de Debye, orden magnético y campo externo), el movimiento de la
+fuente con un transductor de onda triangular, sinusoidal o cuadrada, y el espectro de
+una muestra con varias fases. Resume además el estado del
 código, los problemas encontrados en la revisión y las mejoras introducidas con
 su verificación, y mide el rendimiento del programa: cuánto tarda cada acción,
 qué parte del tiempo se va en cada etapa y cuánta memoria usa. El trabajo previo
@@ -65,12 +67,15 @@ isomer shift, cuadrupolo y sus ángulos, ensanchamiento y factor de
 Lamb-Mössbauer). Tiene tres componentes:
 
 \begin{description}
-  \item[Interfaz Java (Swing).] Ventana principal con selectores de material e
-    isótopo, parámetros hiperfinos, gráfica del espectro y botones
-    \emph{Generar espectro}, \emph{Interactive}, \emph{Guardar Datos},
-    \emph{Ajustar isótopo} y rango del eje X.
+  \item[Interfaz Java (Swing).] Ventana principal en forma de escritorio, con ventanas
+    internas que se pueden mover, minimizar y ordenar en cascada o en mosaico. Cada
+    \emph{ventana de simulación} tiene sus selectores de material e isótopo, sus
+    parámetros hiperfinos, sus paneles «Muestra» y «Velocidad», su gráfica y los botones
+    \emph{Generar espectro}, \emph{Interactive}, \emph{Guardar Datos} y
+    \emph{Ajustar isótopo}. \emph{Solapar espectros} abre una \emph{ventana de
+    solapamiento} con el espectro de la muestra formada por todas las fases.
   \item[Motor Python (\archivo{moss\_engine.py}).] Programa de línea de comandos
-    con tres subcomandos: \texttt{espectro}, \texttt{interactivo} y
+    con cuatro subcomandos: \texttt{espectro}, \texttt{solapar}, \texttt{interactivo} y
     \texttt{listar}. Java lo lanza como proceso externo.
   \item[Nexus.] Biblioteca de física nuclear resonante desarrollada en DESY~\cite{nexus}:
     un núcleo en C++ expuesto a Python mediante SWIG~\cite{swig}. Calcula los espectros y los ajustes.
@@ -426,6 +431,109 @@ ella a $d/\cos\psi$, con el mismo efecto que un espesor mayor. Si la muestra tie
 (los campos o los gradientes apuntan en una dirección fija del cristal), además giran con
 ella y cambian A2/A3 y A+/A$-$; un campo externo, en cambio, es del laboratorio y no gira.
 
+\subsection{El transductor de velocidad y el multicanal}
+\label{sec:transductor}
+
+\paragraph{Cómo se mueve la fuente.} En el laboratorio, la fuente va montada en un
+\emph{transductor}, un altavoz electromecánico que la hace oscilar una y otra vez. Un
+generador de funciones impone la forma de la velocidad en cada periodo $T = 1/f$
+($f$ es la frecuencia de oscilación, de unos hertzios a unas decenas de hertzios) y un
+\emph{analizador multicanal} reparte el periodo en $N$ intervalos de tiempo iguales, los
+\emph{canales}, sincronizados con el generador: cada fotón detectado suma una cuenta al
+canal del instante en que llegó~\cite{greenwood,gutlich}. El espectro se va formando a lo
+largo de millones de periodos. El programa ofrece tres formas de onda:
+\begin{itemize}
+  \item \textbf{Triangular} (aceleración constante): la velocidad sube linealmente de
+    $-v_\mathrm{max}$ a $+v_\mathrm{max}$ en medio periodo y vuelve a bajar en el otro
+    medio. Es el modo habitual. Cada canal cubre el mismo intervalo de velocidades,
+    $\Delta v = 4v_\mathrm{max}/N$.
+  \item \textbf{Sinusoidal}: $v(t) = -v_\mathrm{max}\cos(2\pi t/T)$. Es la forma más fácil de
+    seguir para el transductor, pero los canales no son uniformes en velocidad: cerca de
+    los extremos, donde la fuente casi se detiene, están más juntos.
+  \item \textbf{Cuadrada} (velocidad constante): la fuente se mueve a velocidad fija
+    durante cada medida. En el programa se usa como el modo de velocidad constante por
+    pasos: cada canal mide una única velocidad, de $-v_\mathrm{max}$ a $+v_\mathrm{max}$.
+\end{itemize}
+
+\paragraph{De la amplitud a la velocidad máxima.} El transductor no se controla por la
+velocidad sino por el desplazamiento: la fuente va y viene entre $-A$ y $+A$. La
+velocidad máxima depende de la amplitud $A$, de la frecuencia $f$ y de la forma de onda.
+Integrando la velocidad entre los dos extremos del recorrido ($2A$):
+\begin{equation}
+  v_\mathrm{max} = 8Af \ \ \text{(triangular)},\qquad
+  v_\mathrm{max} = 2\pi Af \ \ \text{(sinusoidal)},\qquad
+  v_\mathrm{max} = 4Af \ \ \text{(cuadrada)}.
+\end{equation}
+En la triangular, por ejemplo, la fuente recorre $2A$ en medio periodo con una velocidad que
+crece linealmente de 0 a $v_\mathrm{max}$ y vuelve a 0, así que $2A = v_\mathrm{max}T/4$.
+Con los valores por defecto (25\,Hz y 50\,µm), la triangular da $\pm10$\,mm/s, el
+intervalo típico del $^{57}$Fe. Por eso la frecuencia sola no basta: hace falta también la
+amplitud.
+
+\paragraph{Promedio dentro del canal.} Mientras dura un canal (con 25\,Hz y 512 canales,
+78\,µs) la fuente no está quieta: en la triangular recorre $\Delta v = 0.078$\,mm/s. Las
+cuentas del canal son la media de la transmisión en ese intervalo, lo que ensancha y
+aplana un poco las líneas cuando $\Delta v$ no es pequeño frente a su anchura
+(unos 0.2\,mm/s en el hierro). El motor lo simula: calcula el espectro con Nexus en una rejilla
+fina de 8192 velocidades y promedia, en cada canal, 16 instantes repartidos a lo largo de
+su duración.
+
+\paragraph{Plegado.} En las ondas que suben y bajan, cada velocidad se recorre dos veces por
+periodo: el canal $i$ y el $N-1-i$ miden la misma velocidad, y el espectro por canal es dos
+copias en espejo. \emph{Plegar} es sumar esas parejas; el resultado tiene $N/2$ puntos con
+el doble de cuentas cada uno. Por eso con onda triangular o sinusoidal el número de canales
+debe ser par. Con la cuadrada no hay nada que plegar.
+
+\subsection{Muestras con varias fases}
+\label{sec:fases}
+
+\paragraph{Una aleación como capas.} Una muestra real puede contener varias fases: por
+ejemplo, hierro metálico con un óxido, o una aleación con zonas magnéticas y no magnéticas.
+Cada fase tiene sus propios parámetros hiperfinos, y el haz atraviesa una parte de cada
+una. Si la fase $i$ ocupa una fracción $x_i$ del volumen y la muestra tiene un espesor $d$,
+el haz atraviesa en promedio un espesor $x_i d$ de esa fase, y la transmisión es la de una
+pila de capas de espesores $x_1 d, x_2 d, \ldots$ Con un haz no polarizado el orden de las
+capas no cambia el resultado (se comprobó: la diferencia es exactamente 0), así que la
+muestra puede representarse así aunque las fases estén mezcladas a escala fina.
+
+\paragraph{Por qué no basta con sumar espectros.} En una muestra delgada, la absorción de la
+mezcla es la suma de las absorciones de las fases y el espectro total es, en la práctica, la
+suma ponderada de los espectros. En una muestra gruesa, en cambio, la transmisión
+se multiplica capa a capa y la saturación (sección anterior) hace que, donde las líneas de
+dos fases coinciden, la absorción conjunta sea menor que la suma. El programa calcula el
+total con Nexus como una sola muestra, que incluye ese efecto, y cada fase sola en su parte
+del espesor.
+
+\paragraph{Normalización y áreas.} Además de la absorción resonante, toda la muestra absorbe
+por efecto fotoeléctrico, y cada fase en distinta medida. Para comparar las fases, el
+programa calcula también la transmisión de cada capa \emph{sin} absorción resonante
+($f=0$), el \emph{fondo}, y divide por él: la transmisión normalizada $T/T_\mathrm{fondo}$
+vale 1 fuera de las líneas. El área de absorción de una curva es
+$\int (1 - T/T_\mathrm{fondo})\,dv$, en mm/s. En el límite delgado el área es
+proporcional a $f$ y al espesor de la fase, y el cociente entre el área del total y la suma
+de las de las fases vale 1; la saturación lo baja. Con un sextete de hierro y un doblete al
+50\,\% cada uno:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rccc@{}}
+\toprule
+Espesor total & Área del total (mm/s) & Suma de las fases (mm/s) & Total / suma \\
+\midrule
+0.1\,µm & 0.0052 & 0.0052 & 1.000 \\
+5\,µm & 0.241 & 0.243 & 0.995 \\
+25\,µm & 0.950 & 0.970 & 0.980 \\
+\bottomrule
+\end{tabular}
+\caption{Área de absorción de una muestra con dos fases de hierro (sextete de 33\,T en polvo
+y doblete con QS = 0.8\,mm/s), calculada por el motor. Las líneas de las dos fases apenas
+coinciden, por eso la pérdida por saturación es pequeña.}
+\end{table}
+
+\paragraph{Una restricción.} Un experimento Mössbauer mide un solo isótopo resonante: el que
+emite la fuente. Por eso todas las fases que se solapan deben haberse calculado con el
+mismo isótopo.
+
 \subsection{Cómo se combinan los controles}
 
 Al mover cualquier control físico, la interfaz recalcula al momento:
@@ -526,9 +634,11 @@ Diálogo manual & Redondeo al paso del slider, validación de rango,
 
 \subsection{Funciones nuevas}
 
-\paragraph{Rango del eje X.} Un botón del panel principal fija el intervalo de
-velocidades (también asimétrico, por ejemplo $-4$ a $6$\,mm/s). Lo usan
-\emph{Generar espectro} y la ventana \emph{Interactive}, donde el eje X queda fijo.
+\paragraph{Rango del eje X.} Un botón del panel principal fijaba el intervalo de
+velocidades (también asimétrico, por ejemplo $-4$ a $6$\,mm/s) para \emph{Generar espectro}
+y para la ventana \emph{Interactive}, donde el eje X queda fijo. Hoy lo sustituye el panel
+«Velocidad» de cada ventana de simulación (más abajo); el botón sigue en la ventana de
+solapamiento.
 
 \paragraph{Controles físicos.} Un botón alterna entre los parámetros de Nexus en
 bruto y unos controles que describen la muestra y su entorno: temperatura (1 a
@@ -557,6 +667,44 @@ en los otros) y la normal de la muestra, porque los dos se mueven por separado. 
 del campo externo va ahora de 0 a 180°. El espesor permite cambiar A1/A3 por saturación,
 como se explica en la sección~\ref{sec:fisica}.
 
+\paragraph{Ventanas de simulación.} La ventana principal es ahora un escritorio. \emph{Nueva
+simulación} (Ctrl+N) abre otra ventana con su propio material, isótopo, controles (de Nexus o
+físicos), espectro y ventana interactiva, independiente de las demás; cada una tiene un
+número y un color, el mismo que usa luego el solapamiento. El menú \emph{Ventanas} lista las
+abiertas y las ordena en cascada o en mosaico. Cada ventana escribe su espectro en su propio
+archivo (\archivo{Spectrum\_N.txt}). La primera ocupa todo el escritorio, de modo que con una
+sola ventana el programa se usa como antes.
+
+\paragraph{Panel «Velocidad».} Cada ventana de simulación tiene su propio eje X, en un panel
+de la columna izquierda que cambia con el modo de controles:
+\begin{itemize}
+  \item Con los controles de Nexus: velocidad mínima y máxima ($-100$ a 100\,mm/s, en pasos de
+    0.5) y número de canales (128 a 2048), con una velocidad por canal, como antes. El panel
+    muestra el $\Delta v$ entre canales.
+  \item Con los controles físicos: el transductor, como en el laboratorio. Forma de onda
+    (triangular, sinusoidal o cuadrada), frecuencia (1 a 100\,Hz), amplitud del
+    desplazamiento (1 a 1000\,µm) y canales. El panel muestra la $v_\mathrm{max}$
+    resultante, el $\Delta v$ y el tiempo por canal (sección~\ref{sec:transductor}). Tras
+    generar, una barra sobre la gráfica permite ver el espectro plegado (frente a la
+    velocidad) o el registrado en cada canal, y \emph{Guardar Datos} guarda el que se ve.
+\end{itemize}
+
+\paragraph{Solapamiento de fases.} \emph{Solapar espectros} (Ctrl+L) toma el último espectro
+generado en cada ventana de simulación (al menos dos, con el mismo isótopo) y abre una ventana
+de observación con el espectro de la muestra formada por todas esas fases y el de cada fase
+en su color (sección~\ref{sec:fases}). Las fases no se editan allí: solo se eligen la
+fracción de volumen de cada una (se normalizan a 100\,\%), el espesor total (por defecto, la
+media de los de las ventanas) y el eje X (por defecto, el que abarca los de todas). Hay vistas
+normalizada o absoluta, superpuesta o separada, una tabla con los parámetros, el área y la
+profundidad de cada fase y del total, y exportación de los datos (texto) y del gráfico (PNG).
+
+\paragraph{Ventana interactiva con los valores de la ventana.} \emph{Interactive} abre la
+ventana Tkinter con el modo de controles y los valores del último espectro generado en esa
+ventana (o los actuales, si aún no se generó ninguno), incluidos el espesor y la inclinación
+de la muestra. En modo físico tiene los mismos controles que Java (temperatura, campo externo
+y su ángulo, A2/A3, A+/A$-$, «Polvo» y las propiedades del cristal) y repite sus cálculos en
+Python.
+
 \subsection{Organización del proyecto}
 \begin{itemize}
   \item Repositorio git con \archivo{.gitignore} (excluye \archivo{build/},
@@ -582,6 +730,8 @@ Commit & Descripción \\
 \commit{8c8cfbc} & Diálogo «Set HF (Manual)» según el modo \\
 \commit{b96858e}, \commit{cdc0d41} & Informe técnico y guía técnica \\
 \commit{b73f2a4} & Áreas de picos, ángulo del campo y panel «Muestra» \\
+\commit{f29a0a3} & Documentación de las áreas de picos y del panel «Muestra» \\
+\commit{934ca28} & Ventanas de simulación, solapamiento de fases y panel «Velocidad» \\
 \bottomrule
 \end{tabular}
 \caption{Commits de la revisión, en orden.}
@@ -618,6 +768,25 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
     0.1 a 100\,µm (tabla de la sección~\ref{sec:fisica}).
   \item \textbf{Panel «Muestra»}: con el campo a 60° y la muestra a 20°, la caja marca
     40° con la normal; el espesor atravesado es $d/\cos\psi$.
+  \item \textbf{Formas de onda}: con Fe, 33\,T, de $-10$ a 10\,mm/s y 512 canales, el motor da
+    512 puntos con la lineal y la cuadrada y 256 plegados (más los 512 por canal) con la
+    triangular y la sinusoidal. La línea más profunda queda en $-5.30$ a $-5.35$\,mm/s en los
+    cuatro casos, con transmisión mínima 0.620 (lineal), 0.633 (triangular), 0.631
+    (sinusoidal) y 0.619 (cuadrada): el promedio dentro de cada canal y la posición de los
+    puntos respecto al centro de la línea la cambian ligeramente. Con onda triangular y un
+    número impar de canales, el motor rechaza la orden.
+  \item \textbf{Ventanas de simulación} (en \texttt{xvfb}, manejando los componentes reales):
+    dos ventanas de Fe/$^{57}$Fe, una con controles de Nexus y otra con controles físicos y
+    onda triangular. El panel «Velocidad» de la segunda marca $\pm10$\,mm/s, 0.078\,mm/s y
+    78\,µs por canal y 256 velocidades; cada una escribe su archivo, la barra de vista solo
+    aparece en la segunda y la vista por canal muestra las dos copias en espejo.
+  \item \textbf{Solapamiento}: con esas dos ventanas al 50\,\% y 5\,µm, la ventana de
+    solapamiento calcula el total y las fases en 0.7\,s y la tabla da áreas de 0.121 y
+    0.128\,mm/s (48.4 y 51.6\,\%) y 0.247 para el total (cociente 0.993). Con el motor solo,
+    el cociente vale 1.000, 0.995 y 0.980 con 0.1, 5 y 25\,µm (sección~\ref{sec:fases}), y
+    cambiar el orden de las fases no cambia el total.
+  \item \textbf{Ventana interactiva}: arranca en los dos modos con los valores que recibe de
+    la línea de comandos (en modo físico, con 77\,K y las propiedades del hierro).
 \end{itemize}
 
 %======================================================================
@@ -656,6 +825,11 @@ Abrir la ventana principal & $\approx 0.5$\,s & Arranque de Java y de Swing
 \emph{Generar espectro} (512 canales) & 0.69\,s & 0.68\,s en arrancar Python y
   cargar Nexus; el cálculo en sí, 0.6\,ms. \\
 \emph{Generar espectro} (8192 canales) & 0.71\,s & Igual; el cálculo sube a 11\,ms. \\
+\emph{Generar espectro} con onda triangular, sinusoidal o cuadrada & 0.71\,s & Igual: el
+  cálculo en la rejilla de 8192 velocidades (11\,ms) y el promedio por canal no se notan
+  frente al arranque. \\
+\emph{Solapar espectros} (dos fases) & 0.7\,s & Seis cálculos de Nexus (total, fases y sus
+  fondos) en un solo proceso del motor; cada fase más añade dos cálculos de milisegundos. \\
 Abrir la ventana \emph{Interactive} & $\approx 0.8$\,s & Cargar Tkinter, Matplotlib y
   Nexus y dibujar la primera gráfica. \\
 Mover un slider en \emph{Interactive} & $\approx 75$\,ms & Redibujar la figura
@@ -743,15 +917,17 @@ prácticamente instantáneo es no arrancar el motor en cada pulsación: mantener
 proceso de Python abierto durante toda la sesión, al que Java envía los parámetros y
 del que recibe el espectro. Con eso el tiempo por espectro bajaría de 0.7\,s (1.6\,s
 empaquetado) a unos pocos milisegundos más la comunicación, y los controles físicos
-podrían actualizar el espectro de la ventana principal en tiempo real, como ya hace la
+podrían actualizar el espectro de cada ventana de simulación en tiempo real, como ya hace la
 ventana \emph{Interactive}.
 
 %======================================================================
 \section{Estado actual y limitaciones}
 
 \begin{itemize}
-  \item \textbf{Instaladores}: \archivo{dist/} contiene versiones anteriores a
-    todas las mejoras. Hay que volver a generarlos.
+  \item \textbf{Instaladores}: \archivo{dist/} contiene versiones del 1 de octubre, anteriores a
+    los controles físicos, a las ventanas de simulación y al solapamiento. Hay que volver a
+    generarlos (y subir la versión para que el instalador de Windows actualice una
+    instalación existente).
   \item \textbf{Windows y Nexus 1.2.0}: el script de Windows genera los datos con
     \texttt{listar}, que ahora usa \texttt{nexus.theory.LambMoessbauerDebye}.
     No se ha comprobado que esa función exista en Nexus 1.2.0.
@@ -765,8 +941,18 @@ ventana \emph{Interactive}.
     antiparalelos a la imanación total, de modo que en ese sitio el campo aplicado
     debería \emph{sumarse}~\cite{greenwood,gutlich}. Como \archivo{MagnetismoMateriales.txt} describe la
     magnetita con el sitio A, sus espectros con campo externo no son fiables.
-  \item \textbf{Ventana Interactive}: no tiene controles físicos ni recibe el espesor o la
-    inclinación de la muestra; usa sus sliders propios y 3000\,nm fijos.
+  \item \textbf{Ventana Interactive}: recibe el modo, los valores, el espesor y la inclinación,
+    pero no la forma de onda: usa siempre 512 velocidades uniformes en el intervalo de la
+    ventana. Sus fórmulas físicas están duplicadas en Python (las de
+    \archivo{FisicaMossbauer.java}), y un cambio en unas hay que repetirlo en las otras.
+  \item \textbf{Transductor}: la frecuencia solo fija $v_\mathrm{max}$ y el tiempo por canal
+    que se muestra; no hay efectos dependientes del tiempo (respuesta mecánica, vibraciones,
+    tiempo muerto). La onda cuadrada se trata como velocidad constante por pasos, con
+    $v_\mathrm{max} = 4Af$, la relación de una onda cuadrada pura entre $\pm v$.
+  \item \textbf{Solapamiento}: usa siempre 512 canales con velocidad uniforme (sin forma de
+    onda), un sitio hiperfino por fase y un solo isótopo para todas las fases. Las fases son
+    las del último espectro generado en cada ventana cuando se pulsó \emph{Solapar}: cambios
+    posteriores en las ventanas no le llegan.
   \item \textbf{Áreas de los picos}: las fórmulas son las de una transición 1/2\,$\rightarrow$\,3/2
     ($^{57}$Fe, $^{119}$Sn); con otros isótopos solo fijan ángulos. A1/A3 solo cambia
     con el espesor. La caja «Campo–muestra» supone el campo, la normal y el haz en un plano.
@@ -792,8 +978,10 @@ ventana \emph{Interactive}.
   \item Revisar y ampliar \archivo{MagnetismoMateriales.txt} con valores
     bibliográficos, considerar materiales con varios sitios y añadir el signo del
     campo externo por subred en los ferrimagnéticos.
-  \item Valorar los controles físicos en la ventana interactiva y pasarle el espesor y la
-    inclinación de la muestra.
+  \item Pasar la forma de onda a la ventana interactiva y al solapamiento, y permitir en el
+    solapamiento fases con varios sitios.
+  \item Evitar la duplicación de las fórmulas físicas entre Java y Python, o al menos
+    comprobarlas juntas en las pruebas automáticas.
   \item Al arrancar, seleccionar automáticamente el isótopo del material.
 \end{enumerate}
 

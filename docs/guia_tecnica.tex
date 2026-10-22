@@ -90,7 +90,7 @@
   \Large Guía técnica del código\\[4pt]
   \normalsize Arquitectura, clases Java, módulos Python, comunicación entre
   componentes, modificaciones y cambios manuales}
-\author{Estado del código en el commit \texttt{b73f2a4}}
+\author{Estado del código en el commit \texttt{934ca28}}
 \date{}
 
 \begin{document}
@@ -100,7 +100,7 @@
 \begin{nota}[Cómo usar esta guía]
 La guía está pensada para leerse con el código abierto al lado. Las
 referencias del tipo \lin{Archivo.java}{120} indican archivo y línea en el
-commit \texttt{b73f2a4}; si el código cambia, búscalas por el nombre del método.
+commit \texttt{934ca28}; si el código cambia, búscalas por el nombre del método.
 
 \begin{itemize}
   \item Las secciones~\ref{sec:general} a~\ref{sec:repositorio} dan la visión de conjunto.
@@ -125,16 +125,21 @@ La física de los controles físicos se explica en detalle en el \emph{Informe t
 
 Interactive\_Moss simula espectros de transmisión Mössbauer. El usuario elige un
 material de la biblioteca de Nexus, un isótopo resonante y los parámetros
-hiperfinos; el programa calcula el espectro y lo dibuja. Hay dos formas de trabajar:
+hiperfinos; el programa calcula el espectro y lo dibuja. Hay tres formas de trabajar:
 
 \begin{itemize}
-  \item \textbf{Ventana principal (Java Swing)}: cálculo de un espectro ideal con
-    el botón \emph{Generar espectro}, guardado del resultado y controles físicos
-    (temperatura, cristal, campo externo) como alternativa a los parámetros de Nexus.
+  \item \textbf{Ventanas de simulación (Java Swing)}: la ventana principal es un escritorio
+    con ventanas internas. Cada ventana de simulación calcula un espectro ideal con el botón
+    \emph{Generar espectro} y lo guarda. Tiene controles de Nexus o físicos (temperatura,
+    cristal, campo externo) y un eje X propio: un intervalo de velocidades o un transductor
+    con forma de onda triangular, sinusoidal o cuadrada. Cada ventana es una \emph{fase}.
+  \item \textbf{Ventana de solapamiento (Java Swing)}: \emph{Solapar espectros} junta los
+    últimos espectros de las ventanas de simulación en una sola muestra (una aleación o
+    mezcla de fases) y muestra el total y cada fase, con sus áreas.
   \item \textbf{Ventana interactiva (Python Tkinter)}: se abre con el botón
-    \emph{Interactive}. Recalcula el espectro al mover cada slider, añade efectos
-    experimentales (ruido de Poisson, fondo, deriva, no linealidad del
-    transductor\ldots) y permite ajustar los parámetros con Nexus.
+    \emph{Interactive} de una ventana de simulación, con su modo y sus valores. Recalcula el
+    espectro al mover cada slider, añade efectos experimentales (ruido de Poisson, fondo,
+    deriva, no linealidad del transductor\ldots) y permite ajustar los parámetros con Nexus.
 \end{itemize}
 
 \begin{table}[H]
@@ -144,7 +149,7 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay dos formas de traba
 \toprule
 Capa & Lenguaje / tecnología & Archivos \\
 \midrule
-Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (13 clases) \\
+Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (20 clases) \\
 Motor de cálculo & Python 3.13, argparse, NumPy, SciPy & \archivo{python/moss\_engine.py} \\
 Ventana interactiva & Python, Tkinter, Matplotlib & \archivo{python/InteractiveSpectrum.py} \\
 Física nuclear & Nexus 2.0.0 (C++ con enlace SWIG) & paquete \texttt{nexus} de Anaconda \\
@@ -174,7 +179,7 @@ Empaquetado & Bash/PowerShell, PyInstaller, jpackage & \archivo{empaquetado/} \\
 \node[caja, fill=orange!8, right=1.4cm of motor] (nexus) {\textbf{nexus} (Python)\\\texttt{cnexus.py} (SWIG)};
 \node[caja, fill=orange!15, below=1.4cm of nexus] (cpp) {\textbf{\_cnexus.so}\\núcleo C++\\ceres, glog, LAPACK};
 \node[datos, below=1.4cm of java] (txt) {Archivos de datos\\Materiales.txt, \ldots};
-\node[datos, below=0.5cm of txt] (esp) {Spectrum.txt\\(carpeta de trabajo)};
+\node[datos, below=0.5cm of txt] (esp) {Spectrum\_N.txt, Solapamiento\_N\\(carpeta de trabajo)};
 
 \draw[flecha] (java) -- node[etq, above]{ProcessBuilder\\argumentos CLI} (motor);
 \draw[flecha] (motor) -- node[etq, right]{import\\(subcomando\\interactivo)} (inter);
@@ -187,7 +192,9 @@ Empaquetado & Bash/PowerShell, PyInstaller, jpackage & \archivo{empaquetado/} \\
 \draw[flecha, dotted] (motor.north) to[bend right=25] node[etq, above]{\texttt{listar} genera} (java.north east);
 \end{tikzpicture}
 \caption{Componentes y comunicación. Java solo habla con Python mediante
-procesos y archivos; Python habla con el núcleo C++ mediante el enlace SWIG de Nexus.}
+procesos y archivos; Python habla con el núcleo C++ mediante el enlace SWIG de Nexus.
+\texttt{N} es el número de la ventana; para el solapamiento, Java escribe además un JSON
+con las fases que lee el motor.}
 \label{fig:arquitectura}
 \end{figure}
 
@@ -197,7 +204,8 @@ Principios de diseño que conviene mantener:
   \item \textbf{Java no importa nada de Python ni de Nexus.} Toda la física
     pasa por el proceso \texttt{moss\_engine}. La excepción son las fórmulas de
     \clase{FisicaMossbauer}, duplicadas en Java para mostrar resultados al instante
-    y verificadas contra \texttt{nexus.theory}.
+    y verificadas contra \texttt{nexus.theory} (y copiadas a su vez en
+    \archivo{InteractiveSpectrum.py} para los controles físicos de la ventana interactiva).
   \item \textbf{Un único punto de entrada en Python}, \archivo{moss\_engine.py},
     para que el empaquetado con PyInstaller produzca un solo ejecutable. La ventana
     interactiva no se lanza como script aparte: el motor la \emph{importa}.
@@ -209,6 +217,10 @@ Principios de diseño que conviene mantener:
     llamadas: todo lo que necesita va en la línea de comandos o en los archivos de
     datos. Es sencillo y robusto, pero cada espectro paga el arranque de Python y la
     carga de Nexus (unos 0.7\,s; ver el informe técnico, sección «Rendimiento»).
+  \item \textbf{Cada ventana de simulación es independiente.} Tiene sus propios objetos
+    (selectores, parámetros, gráfica) y sus propios archivos. Lo único que comparten es
+    lo que guarda \clase{Interactive\_Moss}: la lista de ventanas del escritorio, de la que
+    \emph{Solapar} recoge las fases.
 \end{enumerate}
 
 \subsection{Mapa de las clases Java}
@@ -219,7 +231,7 @@ métodos estáticos» o «crea un objeto temporal».
 
 \begin{figure}[H]
 \centering
-\begin{tikzpicture}[scale=0.74, transform shape,
+\begin{tikzpicture}[scale=0.68, transform shape,
   cl/.style={draw, rounded corners=2pt, font=\small\ttfamily, fill=blue!5,
              minimum width=3.3cm, minimum height=0.75cm, align=center},
   util/.style={cl, fill=gray!10},
@@ -227,62 +239,88 @@ métodos estáticos» o «crea un objeto temporal».
   usa/.style={-{Stealth[length=2.2mm]}, dashed},
   etq/.style={font=\scriptsize, fill=white, inner sep=1pt}]
 
-\node[cl, fill=blue!15, minimum width=4cm] (main) {Interactive\_Moss\\\normalfont\scriptsize main()};
-\node[cl, below left=1.2cm and 3.2cm of main] (mat) {Material\_Selector};
-\node[cl, below left=1.2cm and -0.2cm of main] (iso) {Isotope\_Selector};
-\node[cl, below right=1.2cm and -0.2cm of main] (hp) {HyperfineParameter};
-\node[cl, below right=1.2cm and 3.2cm of main] (rango) {RangoVelocidad};
-\node[cl, above left=0.6cm and 3.0cm of main] (sp) {SpectrumPanel};
-\node[cl, above right=0.6cm and 3.0cm of main] (mod) {ModificarScript\_Py};
-\node[cl, right=1.0cm of mod] (inter) {EjecutarInteractivo};
-\node[cl, below=1.2cm of hp] (cf) {ControlesFisicos};
-\node[util, below=1.0cm of cf] (fis) {FisicaMossbauer};
-\node[util, above=1.0cm of mod] (ej) {EjecutarPython};
-\node[util, left=2.4cm of ej] (conf) {Configuracion};
-\node[util, below=1.2cm of mat] (txt) {TxT\_Reader};
+% Fila 0: escritorio; fila 1: ventanas; fila 2: lo que contienen; fila 3: utilidades
+\node[cl, fill=blue!15, minimum width=4cm] (main) at (0,0) {Interactive\_Moss\\\normalfont\scriptsize escritorio};
+\node[cl, fill=blue!15] (vsim) at (-5.2,-2.0) {VentanaSimulacion\\\normalfont\scriptsize una por fase};
+\node[cl, fill=blue!15] (vsol) at (5.2,-2.0) {VentanaSolapamiento};
 
-\draw[crea] (main) -- (mat);
-\draw[crea] (main) -- (iso);
-\draw[crea] (main) -- (hp);
-\draw[crea] (main) -- (rango);
-\draw[crea] (main) -- (sp);
-\draw[usa] (main) -- node[etq]{por clic} (mod);
-\draw[usa] (main.east) to[bend left=10] node[etq, pos=0.7]{por clic} (inter.south);
+\node[cl] (mat) at (-10.0,-4.2) {Material\_Selector};
+\node[cl] (iso) at (-10.0,-5.4) {Isotope\_Selector};
+\node[cl] (sp)  at (-6.2,-4.2) {SpectrumPanel};
+\node[cl] (hp)  at (-2.4,-4.2) {HyperfineParameter};
+\node[cl] (cf)  at (-6.2,-6.6) {ControlesFisicos};
+\node[cl] (cm)  at (-2.4,-6.6) {ControlesMuestra};
+\node[cl] (cv)  at (1.4,-6.6) {ControlesVelocidad};
+\node[util] (fis) at (-6.2,-8.2) {FisicaMossbauer};
+\node[util] (txt) at (-10.0,-8.2) {TxT\_Reader};
+
+\node[cl] (graf)  at (5.2,-4.2) {GraficoSolapamiento};
+\node[cl] (rango) at (9.6,-2.0) {RangoVelocidad};
+\node[util] (fase) at (1.4,-4.2) {ParametrosFase};
+\node[util] (calc) at (9.6,-4.2) {CalcularSolapamiento};
+
+\node[util] (mod)   at (-6.2,2.0) {ModificarScript\_Py};
+\node[util] (inter) at (-10.0,2.0) {EjecutarInteractivo};
+\node[util] (ej)    at (4.4,2.0) {EjecutarPython};
+\node[util] (conf)  at (9.6,2.0) {Configuracion};
+
+\draw[crea] (main) -- node[etq]{Nueva simulación} (vsim);
+\draw[crea] (main) -- node[etq]{Solapar} (vsol);
+\draw[crea] (vsim) -- (mat);
+\draw[crea] (vsim) -- (iso);
+\draw[crea] (vsim) -- (sp);
+\draw[crea] (vsim) -- (hp);
 \draw[crea] (hp) -- (cf);
+\draw[crea] (hp) -- (cm);
+\draw[crea] (hp) -- (cv);
 \draw[usa] (cf) -- (fis);
+\draw[usa] (vsim) -- node[etq]{por clic} (mod);
+\draw[usa] (vsim) -- node[etq, pos=0.4]{por clic} (inter);
+\draw[usa] (vsim) -- node[etq, pos=0.6]{Generar} (fase);
+\draw[usa] (fase) -- (vsol);
+\draw[crea] (vsol) -- (graf);
+\draw[crea] (vsol) -- (rango);
+\draw[usa] (vsol) -- node[etq]{Recalcular} (calc);
 \draw[usa] (mod) -- (ej);
-\draw[usa] (inter) -- (ej);
-\draw[usa] (mod) -- (conf);
+\draw[usa] (calc) -- (ej);
 \draw[usa] (ej) -- (conf);
-\draw[usa] (mat) -- (txt);
-\draw[usa] (iso.south) to[bend left=10] (txt.east);
-\draw[usa] (sp.west) to[bend right=30] (txt.west);
-\draw[usa] (cf.west) to[bend left=8] (txt.east);
+\draw[usa] (mat.west) to[bend right=35] (txt.west);
+\draw[usa] (iso) -- (txt);
+\draw[usa] (cf.west) to[bend right=10] (txt.east);
 \end{tikzpicture}
-\caption{Relaciones entre las clases Java. Todas, menos \clase{Interactive\_Moss},
-están en el paquete \texttt{com.mycompany.interactive\_moss.Python\_Scripts}
-(el nombre es histórico: todo es Java). Las grises son utilidades sin interfaz.
-Además, los dos selectores avisan a \clase{HyperfineParameter} de cada cambio mediante
-oyentes registrados en \metodo{main} (no dibujado).}
+\caption{Relaciones entre las clases Java. \clase{Interactive\_Moss},
+\clase{VentanaSimulacion} y \clase{VentanaSolapamiento} están en el paquete raíz
+\texttt{com.mycompany.interactive\_moss}; el resto, en el subpaquete \texttt{Python\_Scripts}
+(el nombre es histórico: todo es Java). Las grises no tienen interfaz propia. No se dibujan
+todas las flechas a las utilidades: \clase{EjecutarInteractivo} también usa
+\clase{EjecutarPython}, y casi todas las clases usan \clase{Configuracion}. Los dos
+selectores avisan a \clase{HyperfineParameter} de cada cambio mediante oyentes que registra
+el constructor de \clase{VentanaSimulacion}.}
 \label{fig:clases}
 \end{figure}
 
 \paragraph{Cómo se comunican las clases.} No hay un modelo central ni un bus de
-eventos. La comunicación es de cuatro tipos:
+eventos. La comunicación es de cinco tipos:
 \begin{enumerate}
-  \item \textbf{Referencias creadas en \metodo{main}}: \clase{Interactive\_Moss} crea
-    los selectores, el panel de parámetros, el rango y la gráfica, y los lambdas de
-    los botones capturan esas variables locales.
+  \item \textbf{Campos de cada ventana}: \clase{VentanaSimulacion} crea en su constructor
+    los selectores, el panel de parámetros y la gráfica, y los guarda en campos
+    \texttt{final}; los botones llaman a sus métodos privados (\metodo{generar},
+    \metodo{abrirInteractivo}, \ldots). Cada ventana tiene los suyos.
   \item \textbf{Oyentes (\texttt{Consumer<String>} y \texttt{Runnable})}: los selectores
-    avisan a \clase{HyperfineParameter} cuando cambia la selección
-    (\lin{Interactive\_Moss.java}{35}).
+    avisan a \clase{HyperfineParameter} (y al título de la ventana) cuando cambia la
+    selección (\lin{VentanaSimulacion.java}{70}).
   \item \textbf{Getters en el momento del clic}: \emph{Generar espectro} lee los valores
-    actuales de \clase{HyperfineParameter} y \clase{RangoVelocidad}, que a su vez
-    pregunta a \clase{ControlesFisicos} si está en modo físico. Nada se guarda por
-    adelantado: el valor enviado es siempre el que se ve en pantalla.
+    actuales de \clase{HyperfineParameter}, que a su vez pregunta a \clase{ControlesFisicos},
+    \clase{ControlesMuestra} o \clase{ControlesVelocidad} según el modo. El valor enviado es
+    siempre el que se ve en pantalla.
+  \item \textbf{Copias inmutables}: al generar, la ventana guarda una
+    \clase{ParametrosFase} (un \texttt{record}) con los valores enviados. Es lo que recoge
+    \emph{Solapar}, que así no depende de cómo estén los controles después.
   \item \textbf{Procesos y archivos}: lo que va a Python sale como argumentos de línea
-    de comandos (\clase{ModificarScript\_Py}, \clase{EjecutarInteractivo}); lo que vuelve
-    llega en archivos (\archivo{Spectrum.txt}) y en el código de salida del proceso.
+    de comandos (\clase{ModificarScript\_Py}, \clase{EjecutarInteractivo}) o como un JSON
+    (\clase{CalcularSolapamiento}); lo que vuelve llega en archivos
+    (\archivo{Spectrum\_N.txt}, \archivo{Solapamiento\_N.txt}) y en el código de salida del
+    proceso.
 \end{enumerate}
 
 %======================================================================
@@ -295,23 +333,29 @@ Interactive_Moss/
 ├── interactive_moss.properties   configuración de desarrollo (rutas)
 ├── .gitignore
 ├── src/main/java/com/mycompany/interactive_moss/
-│   ├── Interactive_Moss.java     main(): ventana, botones y conexiones
+│   ├── Interactive_Moss.java     main(): escritorio, barra, menú «Ventanas»
+│   ├── VentanaSimulacion.java    una ventana de simulación (una fase)
+│   ├── VentanaSolapamiento.java  ventana de observación del solapamiento
 │   └── Python_Scripts/           (paquete; el nombre es histórico, todo es Java)
 │       ├── Configuracion.java        rutas: motor, scripts, carpeta de trabajo
 │       ├── EjecutarPython.java       lanza procesos y recoge la salida
 │       ├── ModificarScript_Py.java   comando "espectro" (botón Generar)
 │       ├── EjecutarInteractivo.java  comando "interactivo"
+│       ├── CalcularSolapamiento.java comando "solapar": JSON de entrada, lee el resultado
+│       ├── ParametrosFase.java       record: los parámetros de una fase
 │       ├── Material_Selector.java    combo de materiales + tabla material-isótopo
 │       ├── Isotope_Selector.java     combo de isótopos
 │       ├── HyperfineParameter.java   panel de parámetros, cambio de modo, diálogo manual
 │       ├── ControlesFisicos.java     panel de controles físicos
 │       ├── ControlesMuestra.java     panel «Muestra»: espesor e inclinación
+│       ├── ControlesVelocidad.java   panel «Velocidad»: intervalo o transductor
 │       ├── FisicaMossbauer.java      fórmulas: Debye, Doppler 2.º orden, Brillouin
-│       ├── RangoVelocidad.java       rango del eje X y su diálogo
-│       ├── SpectrumPanel.java        gráfica del espectro (Java2D)
+│       ├── RangoVelocidad.java       intervalo del eje X del solapamiento y su diálogo
+│       ├── SpectrumPanel.java        gráfica de una ventana de simulación (Java2D)
+│       ├── GraficoSolapamiento.java  gráfica del solapamiento (Java2D)
 │       └── TxT_Reader.java           lectura de archivos de texto
 ├── python/
-│   ├── moss_engine.py            motor: espectro / interactivo / listar
+│   ├── moss_engine.py            motor: espectro / solapar / interactivo / listar
 │   ├── InteractiveSpectrum.py    ventana interactiva (se importa desde el motor)
 │   ├── Materiales.txt            generado por "listar"
 │   ├── Isotopos.txt              generado por "listar"
@@ -339,54 +383,78 @@ ejecuta. Conviene leerlos con los archivos abiertos.
 \subsection{Arranque de la aplicación}
 \label{sec:arranque}
 
-Todo empieza en \lin{Interactive\_Moss.java}{25} (\metodo{main}). El orden importa,
-porque varios constructores leen archivos y los oyentes se disparan al registrarse:
+Todo empieza en \lin{Interactive\_Moss.java}{43} (\metodo{main}), que solo programa
+\metodo{mostrar()} en el hilo de eventos de Swing (EDT) con \texttt{invokeLater}: toda la
+interfaz se construye en el EDT, como recomienda Swing.
 
+\begin{enumerate}
+  \item \textbf{Escritorio} (\metodo{mostrar}, línea 47): un \texttt{JDesktopPane} gris
+    azulado, una barra con \emph{Nueva simulación}, \emph{Solapar espectros},
+    \emph{Cascada} y \emph{Mosaico}, y el menú \emph{Ventanas} (\metodo{crearMenu}, 83),
+    con los mismos comandos y los atajos Ctrl+N y Ctrl+L. La lista de ventanas abiertas del
+    menú se rehace cada vez que se abre (\metodo{rellenarMenu}, 98). La ventana principal
+    ocupa el área útil de la pantalla (línea 77) y \texttt{EXIT\_ON\_CLOSE} cierra la
+    aplicación al cerrarla.
+  \item \textbf{Primera ventana de simulación} (línea 80): se crea con otro
+    \texttt{invokeLater}, cuando el escritorio ya tiene su tamaño, y ocupa todo el
+    escritorio (\metodo{nuevaSimulacion}, 127). Lo que ocurre al construirla se describe a
+    continuación.
+\end{enumerate}
+
+\paragraph{Construcción de una ventana de simulación} (\lin{VentanaSimulacion.java}{58}).
+El orden importa, porque varios constructores leen archivos y los oyentes se disparan al
+registrarse:
 \begin{enumerate}
   \item \textbf{Primer uso de \clase{Configuracion}.} La primera vez que cualquier clase
     llama a un método de \clase{Configuracion}, Java inicializa su campo estático
     \texttt{archivo} (\lin{Configuracion.java}{31}), que lee
     \archivo{interactive\_moss.properties} del \emph{directorio actual} una sola vez.
     Si se cambia ese archivo, hay que reiniciar la aplicación.
-  \item \textbf{Objetos sin interfaz} (líneas 26--29): \clase{Material\_Selector},
-    \clase{Isotope\_Selector}, \clase{HyperfineParameter} y \clase{RangoVelocidad}.
-    Al construir \clase{HyperfineParameter} se construye también su campo
-    \texttt{fisicos} (\lin{HyperfineParameter.java}{25}), y el constructor de
-    \clase{ControlesFisicos} llama a \metodo{cargarDatos()}: aquí se leen
-    \archivo{DatosIsotopos.txt}, \archivo{DebyeMateriales.txt} y
-    \archivo{MagnetismoMateriales.txt}.
-  \item \textbf{Paneles} (líneas 31--33). \metodo{crearPanelMaterial()} lee
+  \item \textbf{Campos}: \clase{Material\_Selector}, \clase{Isotope\_Selector} y
+    \clase{HyperfineParameter}. Al construir este último se construyen también sus campos
+    \texttt{fisicos}, \texttt{muestra} y \texttt{velocidad}
+    (\lin{HyperfineParameter.java}{25--29}); el constructor de \clase{ControlesFisicos}
+    llama a \metodo{cargarDatos()}, que lee \archivo{DatosIsotopos.txt},
+    \archivo{DebyeMateriales.txt} y \archivo{MagnetismoMateriales.txt}. Cada ventana los lee
+    de nuevo: son archivos pequeños.
+  \item \textbf{Color y archivos} (líneas 61--64): el color de la ventana sale de
+    \metodo{colorFase(numero)}, de \clase{GraficoSolapamiento}, y se usa en el icono del título y en la
+    curva. Las rutas son \archivo{Spectrum\_N.txt} y \archivo{Spectrum\_N\_canales.txt} en la
+    carpeta de trabajo (\metodo{Configuracion.archivoTrabajo} la crea si no existe).
+  \item \textbf{Paneles} (líneas 66--68). \metodo{crearPanelMaterial()} lee
     \archivo{Materiales.txt} y llena el combo; \metodo{crearPanelIsotopo()} hace lo mismo
     con \archivo{Isotopos.txt}. Cada selector queda con el primer elemento seleccionado
     (\texttt{Ag} y \texttt{Dy161}). \metodo{crearPanelHyperfine()} crea los sliders y el
-    panel de controles físicos (\metodo{fisicos.crearPanel()}), que todavía no sabe qué
-    material hay: rellena los campos del cristal con valores por defecto.
-  \item \textbf{Conexión de oyentes} (líneas 35--36). \metodo{alCambiar} registra el
+    panel de controles físicos, que todavía no sabe qué material hay.
+  \item \textbf{Conexión de oyentes} (líneas 70--73). \metodo{alCambiar} registra el
     oyente \emph{y lo llama en el acto} con la selección actual
     (\lin{Material\_Selector.java}{67}). Así, \clase{ControlesFisicos} recibe
-    \texttt{Ag} y \texttt{Dy161} y rellena los campos del cristal desde las tablas.
-  \item \textbf{Gráfica} (líneas 39--40). \metodo{Configuracion.archivoTrabajo} crea la
-    carpeta de trabajo si no existe. \metodo{SpectrumPanel.cargarDesdeArchivo} lee el
-    \archivo{Spectrum.txt} de una sesión anterior, si lo hay; si no, la gráfica empieza vacía.
-  \item \textbf{Botones} (líneas 43--220). Cada botón recibe un lambda (o una clase
-    anónima) que captura las variables locales de \metodo{main}. No se ejecuta nada
-    hasta el clic.
-  \item \textbf{Composición} (líneas 223--259) con \texttt{BoxLayout} y \texttt{BorderLayout}:
-    gráfica arriba (\texttt{CENTER}); debajo, selectores a la izquierda, parámetros a la
-    derecha y la fila de botones.
-  \item \textbf{Ventana} (líneas 261--271): 1000$\times$750 como máximo, sin pasar del
-    área útil de la pantalla, centrada. Con \metodo{setVisible(true)} Swing arranca el
-    hilo de eventos (EDT) y \metodo{main} termina; la aplicación sigue viva mientras la
-    ventana esté abierta (\texttt{EXIT\_ON\_CLOSE}).
+    \texttt{Ag} y \texttt{Dy161} y rellena los campos del cristal desde las tablas, y el
+    título de la ventana se pone al día.
+  \item \textbf{Gráfica} (líneas 75--94): empieza vacía, aunque haya un
+    \archivo{Spectrum\_N.txt} de una sesión anterior, porque no correspondería a estos
+    controles. Encima lleva la barra «Vista» (plegado o por canal), oculta hasta que se genera
+    un espectro con forma de onda.
+  \item \textbf{Composición} (líneas 98--153): columna izquierda con material, isótopo,
+    \emph{Ajustar isótopo} y los paneles «Muestra» y «Velocidad»
+    (\metodo{crearPanelMuestra()} y \metodo{crearPanelVelocidad()} de
+    \clase{HyperfineParameter}); a la derecha, los parámetros; debajo, los botones. Un
+    \texttt{JSplitPane} vertical (línea 147) pone la gráfica arriba y los controles abajo,
+    dentro de un \texttt{JScrollPane} para que se puedan desplazar si la ventana es pequeña
+    (por ejemplo, en mosaico).
 \end{enumerate}
 
-\begin{cuidado}[La interfaz se construye en el hilo main]
-Swing recomienda crear los componentes dentro de \texttt{SwingUtilities.invokeLater}.
-Aquí se crean en el hilo \texttt{main} antes de mostrar la ventana. En la práctica
-funciona, porque nada toca los componentes hasta que la ventana es visible, pero si se
-añade código que modifique la interfaz desde \metodo{main} después de
-\metodo{setVisible}, debe ir dentro de \texttt{invokeLater}.
-\end{cuidado}
+\subsection{Nueva simulación, cascada y mosaico}
+
+\metodo{nuevaSimulacion()} (\lin{Interactive\_Moss.java}{127}) crea una
+\clase{VentanaSimulacion} con el siguiente número del contador
+\texttt{contadorSimulaciones} (no se reutilizan números al cerrar ventanas: el número fija
+el color y los archivos). La primera ocupa todo el escritorio; las demás, el 85\,\% y
+desplazadas 30\,px por cada ventana abierta. \metodo{agregar} (182) fija el tamaño (como
+mínimo 300$\times$200), la añade al escritorio y la activa. \metodo{cascada} (214) y
+\metodo{mosaico} (225) recolocan las ventanas no minimizadas, quitándoles antes la
+maximización (\metodo{recolocables}, 200); el mosaico usa una rejilla de
+$\lceil\sqrt{n}\rceil$ columnas.
 
 \subsection{Pulsar «Generar espectro»}
 \label{sec:generar}
@@ -401,18 +469,18 @@ añade código que modifique la interfaz desde \metodo{main} después de
   \node[vida] (\n) at (\x,0) {\t};
   \draw[gray] (\x,-0.35) -- (\x,-8.4);
 }
-\node[anchor=west, align=left] at (0.1,-0.9) {lee los getters de \texttt{parameterH} y \texttt{rango}};
+\node[anchor=west, align=left] at (0.1,-0.9) {lee los getters de \texttt{parameterH}};
 \draw[msg] (0,-1.6) -- node[above]{\texttt{execute()}} (2.8,-1.6);
 \node[anchor=east, align=right] at (-0.1,-1.6) {botón desactivado};
 \draw[msg] (2.8,-2.3) -- node[above]{\texttt{mdSpy.run()} \flecha\ \texttt{ejecutar(cmd)}} (5.6,-2.3);
 \draw[msg] (5.6,-3.0) -- node[above]{\texttt{ProcessBuilder.start()}} (8.4,-3.0);
 \draw[msg] (8.4,-3.7) -- node[above]{\texttt{Calculate()}} (11.2,-3.7);
 \draw[ret] (11.2,-4.3) -- node[above]{intensidades} (8.4,-4.3);
-\node[anchor=west, align=left] at (8.5,-4.9) {escribe\\\texttt{Spectrum.txt}};
+\node[anchor=west, align=left] at (8.5,-4.9) {escribe\\\texttt{Spectrum\_N.txt}};
 \draw[ret] (8.4,-5.6) -- node[above]{salida y código de salida} (5.6,-5.6);
 \draw[ret] (5.6,-6.3) -- node[above]{vuelve (o \texttt{IOException})} (2.8,-6.3);
 \draw[ret] (2.8,-7.0) -- node[above]{\texttt{done()} en el EDT} (0,-7.0);
-\node[anchor=west, align=left] at (0.1,-7.7) {\texttt{actualizarDesdeArchivo()}\\o diálogo de error; botón activado};
+\node[anchor=west, align=left] at (0.1,-7.7) {\texttt{mostrarEspectro()}, guarda la fase,\\o diálogo de error; botón activado};
 \end{tikzpicture}
 \caption{Secuencia del botón \emph{Generar espectro}. El EDT solo trabaja al principio y
 al final; la espera ocurre en el hilo del \texttt{SwingWorker}.}
@@ -420,43 +488,55 @@ al final; la espera ocurre en el hilo del \texttt{SwingWorker}.}
 \end{figure}
 
 \begin{enumerate}
-  \item \textbf{Validación} (\lin{Interactive\_Moss.java}{45}): si no hay material o
-    isótopo seleccionado, se avisa y se sale.
-  \item \textbf{Recogida de parámetros} (líneas 53--68). Se crea un
+  \item \textbf{Validación} (\metodo{generar}, \lin{VentanaSimulacion.java}{179}): si ya se
+    está generando, o no hay material o isótopo seleccionado, se sale (en el segundo caso,
+    con un aviso).
+  \item \textbf{Recogida de parámetros} (líneas 189--207). Se crea un
     \clase{ModificarScript\_Py} nuevo y se le pasan, uno a uno, los valores de
     \clase{HyperfineParameter}. Los getters deciden qué valor enviar según el modo
     (sección~\ref{sec:hp}): en modo físico, por ejemplo,
-    \metodo{getMagneticField()} devuelve el campo efectivo calculado y no el slider.
-  \item \textbf{Paso a segundo plano} (líneas 71--95). El botón se desactiva y cambia
+    \metodo{getMagneticField()} devuelve el campo efectivo calculado y no el slider, y
+    \metodo{getVelocidadMin()} sale del transductor. Con \metodo{setOnda} se le da la forma
+    de onda y la ruta del espectro por canal.
+  \item \textbf{Copias} (líneas 209--211): la \clase{ParametrosFase} para el solapamiento,
+    la descripción de la onda y los argumentos de la ventana interactiva se toman
+    \emph{ahora}, porque el usuario puede mover los controles mientras se calcula.
+  \item \textbf{Paso a segundo plano} (líneas 214--245). El botón se desactiva y cambia
     su texto a «Generando\ldots». \metodo{doInBackground()} corre en un hilo del
     \texttt{SwingWorker}: no puede tocar la interfaz, solo esperar al proceso.
-  \item \textbf{Construcción del comando} (\lin{ModificarScript\_Py.java}{46}).
+  \item \textbf{Construcción del comando} (\lin{ModificarScript\_Py.java}{56}).
     \metodo{Configuracion.comandoMotor()} da el comienzo (\texttt{python -u
     \ldots/moss\_engine.py} en desarrollo o el ejecutable empaquetado) y \metodo{run}
-    añade \texttt{espectro} y todas las opciones. Los números se escriben con
-    \metodo{Double.toString}, que siempre usa punto decimal.
+    añade \texttt{espectro} y todas las opciones, con \texttt{-{}-canales} y
+    \texttt{-{}-onda} y, si la onda no es \texttt{lineal}, \texttt{-{}-salida-canales}. Los
+    números se escriben con \metodo{Double.toString}, que siempre usa punto decimal.
   \item \textbf{Ejecución} (\lin{EjecutarPython.java}{23}). Se lanza el proceso en la
     carpeta de trabajo con \texttt{stderr} unido a \texttt{stdout}. \metodo{esperar}
     copia cada línea a la consola y guarda las 15 últimas en una cola; al terminar,
     si el código de salida no es 0, lanza una \texttt{IOException} con esas líneas.
   \item \textbf{Lado Python} (sección~\ref{sec:engine}). argparse valida las opciones,
     \metodo{comando\_espectro} construye la cadena de objetos de Nexus, calcula y
-    escribe \archivo{Spectrum.txt}.
-  \item \textbf{Vuelta al EDT} (\lin{Interactive\_Moss.java}{81}). \metodo{done()} llama
+    escribe \archivo{Spectrum\_N.txt} (plegado, si hay forma de onda) y, con forma de onda,
+    \archivo{Spectrum\_N\_canales.txt}.
+  \item \textbf{Vuelta al EDT} (\lin{VentanaSimulacion.java}{224}). \metodo{done()} llama
     a \metodo{get()}, que relanza cualquier excepción de \metodo{doInBackground} envuelta
     en una \texttt{ExecutionException}; el código la desenvuelve para mostrar el mensaje
-    original. Si todo fue bien, \metodo{actualizarDesdeArchivo} relee el archivo y la
-    gráfica se repinta. En cualquier caso, el bloque \texttt{finally} reactiva el botón.
+    original. Si todo fue bien, muestra u oculta la barra «Vista» según la onda,
+    \metodo{mostrarEspectro()} (162) relee el archivo de la vista elegida y repinta, y se
+    guardan la fase y los argumentos de la ventana interactiva (\texttt{ultimaFase},
+    \texttt{ultimoInteractivo}); el título deja de decir «(sin espectro)». En cualquier
+    caso, el bloque \texttt{finally} reactiva el botón.
 \end{enumerate}
 
 \subsection{Cambiar de material o de isótopo}
 
 \begin{enumerate}
   \item El \texttt{ActionListener} del combo (\lin{Material\_Selector.java}{47}) guarda la
-    selección y llama a todos los oyentes registrados. El único es
-    \metodo{parameterH::setMaterial}.
+    selección y llama a todos los oyentes registrados. Son dos:
+    \metodo{parameterH::setMaterial} y el que pone al día el título de la ventana
+    («\#1 · Fe / Fe57»).
   \item \metodo{HyperfineParameter.setMaterial} solo reenvía a
-    \metodo{ControlesFisicos.setMaterial} (\lin{HyperfineParameter.java}{177}).
+    \metodo{ControlesFisicos.setMaterial} (\lin{HyperfineParameter.java}{232}).
   \item \metodo{ControlesFisicos.cargarMaterial} (\lin{ControlesFisicos.java}{257})
     busca el material en las tablas cargadas al arrancar y rellena $\theta_D$, spin,
     temperatura de orden, campo de saturación y tipo de orden. Si el material no está
@@ -505,21 +585,23 @@ unos 0.1\,ms, así que se puede llamar en cada pulsación sin problema.
 
 \subsection{Cambiar de modo (Nexus / físico)}
 
-\metodo{cambiarModo()} (\lin{HyperfineParameter.java}{163}) invierte \texttt{modoFisico},
+\metodo{cambiarModo()} (\lin{HyperfineParameter.java}{172}) invierte \texttt{modoFisico},
 cambia el contenido de \texttt{zonaModo} (un \texttt{JPanel} con \texttt{BorderLayout})
 entre \texttt{panelNexus} y \texttt{panelFisico}, cambia el texto del botón y llama a
 \metodo{revalidate()} y \metodo{repaint()} para que la ventana recoloque los componentes.
 En modo físico, además, oculta los ángulos $\alpha$, $\beta$, $\gamma$ del cuadrupolo
 (\texttt{panelAngulosCuadrupolo}) y la casilla «Isotrópico» (\texttt{checkPanel}), y muestra
 el botón \emph{Áreas de picos}: las áreas de los picos sustituyen a esos controles.
-Los dos paneles existen siempre: cambiar de modo no pierde los valores del otro.
+También llama a \metodo{velocidad.setModoFisico}, que cambia el panel «Velocidad» entre el
+intervalo y el transductor (un \texttt{CardLayout}).
+Los paneles de los dos modos existen siempre: cambiar de modo no pierde los valores del otro.
 
 Lo que cambia de verdad es la respuesta de los getters (tabla~\ref{tab:getters}): no hay
-que tocar \clase{Interactive\_Moss} para que el botón \emph{Generar} use un modo u otro.
+que tocar \clase{VentanaSimulacion} para que el botón \emph{Generar} use un modo u otro.
 
 \subsection{Diálogo «Set HF (Manual)»}
 
-\metodo{mostrarDialogoSetHF} (\lin{HyperfineParameter.java}{194}) construye una lista de
+\metodo{mostrarDialogoSetHF} (\lin{HyperfineParameter.java}{249}) construye una lista de
 \texttt{EntradaManual} (un \texttt{record} con etiqueta, slider, divisor y campo de texto).
 La lista depende del modo: en modo físico pide temperatura, campo externo y su ángulo
 (sliders que \clase{ControlesFisicos} expone con visibilidad de paquete, líneas 359--361);
@@ -537,7 +619,7 @@ pide también el espesor y el ángulo de la muestra (de \clase{ControlesMuestra}
 
 \subsection{«Ajustar isótopo»}
 
-El lambda de \lin{Interactive\_Moss.java}{141} pregunta al selector de materiales
+\metodo{ajustarIsotopo} (\lin{VentanaSimulacion.java}{295}) pregunta al selector de materiales
 (\metodo{getIsotopoDelMaterial(material)}), que la primera vez lee
 \archivo{MaterialIsotopo.txt} y lo guarda en un \texttt{HashMap} (carga perezosa).
 Hay cuatro resultados posibles: no hay tabla (error), el material no tiene isótopo
@@ -545,19 +627,33 @@ Mössbauer (aviso), ya está seleccionado (información) o se selecciona con
 \metodo{Isotope\_Selector.setIsotopoSeleccionado}, que mueve el combo y, por tanto,
 dispara los oyentes de cambio de isótopo.
 
-\subsection{Rango del eje X}
+\subsection{Panel «Velocidad» y formas de onda}
+\label{sec:flujo-velocidad}
 
-El botón muestra el rango actual (\metodo{RangoVelocidad.descripcion()}). Al pulsarlo,
-\metodo{mostrarDialogo} pide los dos valores en bucle hasta que son válidos o se cancela,
-y devuelve \texttt{true} solo si cambiaron. En ese caso, \lin{Interactive\_Moss.java}{178}
-actualiza el texto del botón y llama a \metodo{botonGenerar.doClick()} para recalcular el
-espectro con el nuevo intervalo. Si ya se está generando, el botón está desactivado y
-\metodo{doClick} no hace nada.
+El panel lo crea \clase{ControlesVelocidad} (sección~\ref{sec:velocidad}) y lo coloca en la
+columna izquierda \metodo{crearPanelVelocidad()}, de \clase{HyperfineParameter}. Mover sus controles
+no calcula nada: solo \metodo{actualizar()} (\lin{ControlesVelocidad.java}{162}) reescribe
+la línea de información ($v_\text{max}$, $\Delta v$, tiempo por canal). Al pulsar
+\emph{Generar}:
+\begin{enumerate}
+  \item \metodo{getVelocidadMin/Max()} dan el intervalo de los spinners (modo Nexus) o
+    $\mp v_\text{max}$ con $v_\text{max} = \text{factor}\cdot A\cdot f$ (modo físico,
+    línea 191); \metodo{getOnda()} da \texttt{lineal} en modo Nexus o el código de la onda
+    (\texttt{triangular}, \texttt{sinusoidal}, \texttt{cuadrada}).
+  \item El motor, con una onda distinta de \texttt{lineal}, calcula el espectro en una rejilla
+    de 8192 velocidades, obtiene la velocidad de 16 instantes de cada canal con
+    \metodo{velocidades\_canales}, promedia la transmisión interpolada y pliega
+    (sección~\ref{sec:engine}).
+  \item Al volver, la barra «Vista» aparece y \metodo{mostrarEspectro()} lee el archivo plegado
+    (columnas 0 y 1, eje «Velocidad (mm/s)») o el de canales (columnas 0 y 2, eje «Canal»)
+    según el botón elegido.
+\end{enumerate}
 
 \subsection{«Guardar Datos»}
 
-No vuelve a calcular: copia \archivo{Spectrum.txt} de la carpeta de trabajo al destino
-que elija el usuario con \texttt{Files.copy} (\lin{Interactive\_Moss.java}{212}), añadiendo
+No vuelve a calcular: \metodo{guardar} (\lin{VentanaSimulacion.java}{324}) copia el archivo
+de la vista elegida (\archivo{Spectrum\_N.txt} o \archivo{Spectrum\_N\_canales.txt}) de la
+carpeta de trabajo al destino que elija el usuario con \texttt{Files.copy}, añadiendo
 \archivo{.txt} si el nombre no termina en \archivo{.txt} ni \archivo{.csv}. Lo que se
 guarda es, por tanto, el último espectro \emph{generado}, que puede no corresponder a los
 sliders actuales si se movieron después.
@@ -566,23 +662,61 @@ sliders actuales si se movieron después.
 \label{sec:flujo-interactivo}
 
 \begin{enumerate}
-  \item El \texttt{ActionListener} (\lin{Interactive\_Moss.java}{99}) copia el rango
-    actual en variables locales, para que un cambio posterior no afecte a la ventana ya
-    abierta.
-  \item Un \texttt{SwingWorker} llama a \metodo{EjecutarInteractivo.run}, que construye
-    \texttt{moss\_engine interactivo MATERIAL ISOTOPO -{}-velocidad-min=\ldots
-    -{}-velocidad-max=\ldots} y lo ejecuta con \metodo{EjecutarPython.ejecutar}.
+  \item \metodo{abrirInteractivo} (\lin{VentanaSimulacion.java}{247}) toma los argumentos
+    guardados al generar el último espectro (\texttt{ultimoInteractivo}); si aún no se
+    generó ninguno, los construye con los controles actuales. Así la ventana interactiva
+    muestra lo mismo que la gráfica de Java.
+  \item Los argumentos (\metodo{argumentosInteractivo}, línea 286) son material, isótopo,
+    intervalo de velocidades y lo que añade \metodo{HyperfineParameter.argumentosInteractivo}:
+    el modo, los valores comunes (isomer shift a 300\,K, cuadrupolo, $\eta$, broadening,
+    espesor sin la inclinación, inclinación) y los del modo. En modo físico van los
+    controles en bruto (\metodo{ControlesFisicos.argumentosInteractivo}): temperatura, campo
+    externo y su ángulo, $\theta_D$, spin, temperatura de orden, $B_\text{hf}(0)$, razones de
+    áreas, «Polvo» y tipo de orden. La ventana interactiva repite los cálculos.
+  \item Un \texttt{SwingWorker} llama a \metodo{EjecutarInteractivo.run(argumentos)}, que
+    antepone \texttt{moss\_engine interactivo} y lo ejecuta con \metodo{EjecutarPython.ejecutar}.
   \item El hilo del \texttt{SwingWorker} queda bloqueado leyendo la salida del proceso
-    hasta que se cierra la ventana Tkinter. La ventana principal sigue respondiendo, y
+    hasta que se cierra la ventana Tkinter. La interfaz Java sigue respondiendo, y
     se pueden abrir varias ventanas interactivas a la vez (cada una es un proceso).
-  \item En Python, \metodo{comando\_interactivo} reescribe \texttt{sys.argv} e importa
-    \archivo{InteractiveSpectrum.py}, cuyo código de nivel superior construye la ventana
-    y entra en \metodo{ventana.mainloop()} (sección~\ref{sec:interactive}).
+  \item En Python, \metodo{comando\_interactivo} importa \archivo{InteractiveSpectrum.py} y
+    llama a \metodo{iniciar(args)}, que construye la ventana y entra en
+    \metodo{ventana.mainloop()} (sección~\ref{sec:interactive}).
   \item Al cerrar la ventana, \metodo{mainloop} vuelve, el proceso termina y \metodo{done()}
     solo muestra un diálogo si el código de salida no fue 0.
 \end{enumerate}
 Java no recibe nada de la ventana interactiva: sus espectros se guardan desde la propia
 ventana, con su botón \emph{Guardar espectro}.
+
+\subsection{«Solapar espectros»}
+\label{sec:flujo-solapar}
+
+\begin{enumerate}
+  \item \metodo{solapar()} (\lin{Interactive\_Moss.java}{140}) recorre las ventanas de
+    simulación abiertas, por número (\metodo{simulaciones}, 173), y toma
+    \metodo{getUltimaFase()} de cada una; las que no tienen espectro se saltan (se avisa en
+    la consola).
+  \item Comprueba que haya al menos dos fases y que todas usen el mismo isótopo; si no,
+    explica el problema en un diálogo y no abre nada.
+  \item Crea una \clase{VentanaSolapamiento} con esas fases (\lin{VentanaSolapamiento.java}{67})
+    y la añade al escritorio, centrada y al 90\,\% de su tamaño. El constructor fija el eje X
+    en el intervalo que abarca los de todas las fases (un \clase{RangoVelocidad}), el espesor
+    total en la media de los espesores atravesados y la fracción de cada fase en
+    $100/n$\,\%, y llama a \metodo{recalcular()}.
+  \item \metodo{recalcular()} (245) normaliza las fracciones para que sumen 1 y, en un
+    \texttt{SwingWorker}, llama a \metodo{CalcularSolapamiento.calcular}: escribe
+    \archivo{Solapamiento\_N.json} en la carpeta de trabajo, ejecuta
+    \texttt{moss\_engine solapar -{}-entrada \ldots{} -{}-salida Solapamiento\_N.txt} y lee
+    el resultado en un \texttt{Resultado} (velocidades, total, fases y sus fondos).
+  \item \metodo{mostrarResultado} (292) pasa los datos a \clase{GraficoSolapamiento}, rellena
+    la tabla (parámetros, fracción, área, área relativa y profundidad de cada fase, y el
+    total) y la caja «Cálculo» (isótopo, espesor, canales, intervalo, cociente
+    \emph{área total / $\Sigma$ fases} y tiempo).
+\end{enumerate}
+Las casillas de la vista (normalizar, separar, mostrar el total, cada fase) solo cambian el
+dibujo; las fracciones, el espesor y el eje X se aplican con \emph{Recalcular} (el eje X,
+al aceptar su diálogo). \emph{Exportar datos} escribe velocidad, total y fases, absolutas y
+normalizadas, con la composición en líneas \texttt{\#}; \emph{Guardar imagen} pinta el
+gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
 
 %======================================================================
 \section{Clases Java}
@@ -597,34 +731,118 @@ Las firmas se dan simplificadas (sin modificadores ni excepciones).
 
 \begin{ficha}
 Archivo & \archivo{interactive\_moss/Interactive\_Moss.java} (paquete raíz) \\
-Papel & Punto de entrada. Crea todos los componentes, los conecta y define qué hace
-  cada botón. Es el único sitio donde se ven todas las piezas juntas. \\
-Estado & Ninguno propio: solo variables locales de \metodo{main}, capturadas por los
-  lambdas de los botones (\texttt{selectorMaterial}, \texttt{selectorIsotopo},
-  \texttt{parameterH}, \texttt{rango}, \texttt{panelEspectro}, \texttt{rutaEspectro}). \\
-Habla con & Todas las clases con interfaz; con \clase{Configuracion} para las rutas;
-  con \clase{ModificarScript\_Py} y \clase{EjecutarInteractivo} en cada clic. \\
+Papel & Punto de entrada y escritorio: crea la ventana principal, la barra y el menú
+  \emph{Ventanas}, abre las ventanas de simulación y de solapamiento y las ordena. \\
+Estado & \texttt{ventana} (el \texttt{JFrame}), \texttt{escritorio} (el
+  \texttt{JDesktopPane}, que guarda las ventanas abiertas) y los contadores
+  \texttt{contadorSimulaciones} y \texttt{contadorSolapamientos}. \\
+Habla con & \clase{VentanaSimulacion} (las crea y les pide \metodo{getUltimaFase()}) y
+  \clase{VentanaSolapamiento} (la crea con las fases). \\
 \end{ficha}
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabularx}{\textwidth}{@{}lp{2.0cm}X@{}}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
 \toprule
-Botón & Líneas & Qué hace \\
+Método (línea) & Qué hace \\
 \midrule
-Generar espectro & 43--95 & Recoge parámetros, lanza el motor en un \texttt{SwingWorker}, repinta. \\
-Interactive & 97--134 & Lanza la ventana interactiva en un \texttt{SwingWorker} y espera a que se cierre. \\
-Ajustar isótopo & 137--167 & Selecciona el isótopo que corresponde al material. \\
-Eje X & 170--179 & Pide el rango y, si cambia, repite \emph{Generar}. \\
-Guardar Datos & 182--219 & Copia \archivo{Spectrum.txt} a donde elija el usuario. \\
+\metodo{main} (43), \metodo{mostrar} (47) & Construye la interfaz en el EDT y abre la
+  primera ventana de simulación. \\
+\metodo{crearMenu}, \metodo{rellenarMenu} (83, 98) & Menú \emph{Ventanas}: comandos con
+  atajos y la lista de ventanas abiertas, que se rehace al abrir el menú. \\
+\metodo{nuevaSimulacion} (127) & Ventana de simulación con el siguiente número. \\
+\metodo{solapar} (140) & Recoge las fases, comprueba que haya dos con el mismo isótopo y abre
+  la ventana de solapamiento. \\
+\metodo{agregar}, \metodo{activar} (182, 189) & Añadir una ventana al escritorio y traerla
+  delante (también si estaba minimizada). \\
+\metodo{cascada}, \metodo{mosaico} (214, 225) & Recolocar las ventanas no minimizadas. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%----------------------------------------------------------------------
+\subsection{\clase{VentanaSimulacion}}
+\label{sec:vsim}
+
+\begin{ficha}
+Archivo & \archivo{interactive\_moss/VentanaSimulacion.java} (paquete raíz) \\
+Papel & Una ventana de simulación (un \texttt{JInternalFrame}): lo que antes era toda la
+  ventana principal. Crea sus componentes, los conecta y define qué hace cada botón. \\
+Estado & \texttt{numero}; los selectores y \texttt{parameterH}; \texttt{panelEspectro} y la
+  barra «Vista»; las rutas \texttt{rutaEspectro} y \texttt{rutaCanales}; \texttt{hayCanales}
+  (el último espectro tiene forma de onda); y, del último espectro generado,
+  \texttt{ultimaFase} (\clase{ParametrosFase}) y \texttt{ultimoInteractivo} (los argumentos
+  de la ventana interactiva). Estos dos solo se tocan en el EDT. \\
+Habla con & Sus componentes; \clase{ModificarScript\_Py} y \clase{EjecutarInteractivo} en
+  cada clic; \clase{Interactive\_Moss} le pide la fase. \\
+\end{ficha}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+Método (línea) & Qué hace \\
+\midrule
+Constructor (58) & Componentes, oyentes y composición (sección~\ref{sec:arranque}). \\
+\metodo{mostrarEspectro} (162) & Lee el espectro plegado o el de canales, según la vista. \\
+\metodo{actualizarTitulo} (172) & «\#N · material / isótopo», y «(sin espectro)» al principio. \\
+\metodo{generar} (179) & \emph{Generar espectro} (sección~\ref{sec:generar}). \\
+\metodo{abrirInteractivo} (247) & \emph{Interactive} (sección~\ref{sec:flujo-interactivo}). \\
+\metodo{argumentosInteractivo} (286) & Material, isótopo, intervalo y controles para
+  \texttt{moss\_engine interactivo}. \\
+\metodo{ajustarIsotopo} (295) & \emph{Ajustar isótopo}. \\
+\metodo{guardar} (324) & \emph{Guardar Datos}: copia el archivo de la vista elegida. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 Los botones \emph{Generar} e \emph{Interactive} siguen el mismo patrón: comprobar, preparar
-en el EDT, esperar en \metodo{doInBackground}, mostrar el resultado o el error en
-\metodo{done}. Para añadir un botón que lance el motor, copia ese patrón.
+(y copiar lo que haga falta) en el EDT, esperar en \metodo{doInBackground}, mostrar el
+resultado o el error en \metodo{done}. Para añadir un botón que lance el motor, copia ese
+patrón.
+
+%----------------------------------------------------------------------
+\subsection{\clase{VentanaSolapamiento}}
+\label{sec:vsol}
+
+\begin{ficha}
+Archivo & \archivo{interactive\_moss/VentanaSolapamiento.java} (paquete raíz) \\
+Papel & La ventana de observación del solapamiento: composición, vista, exportación, tabla
+  y gráfico. No edita las fases. \\
+Estado & \texttt{fases} (copia inmutable de la lista); \texttt{rango} (eje X); los
+  spinners de fracción y de espesor; el \clase{GraficoSolapamiento}; el modelo de la tabla;
+  y lo último calculado: \texttt{resultado}, \texttt{fraccionesUsadas} (normalizadas) y
+  \texttt{espesorUsadoNm}, que usan la tabla y la exportación aunque los spinners hayan
+  cambiado después. \\
+Habla con & \clase{CalcularSolapamiento} (en un \texttt{SwingWorker}),
+  \clase{GraficoSolapamiento} y \clase{RangoVelocidad}. \\
+\end{ficha}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+Método (línea) & Qué hace \\
+\midrule
+Constructor (67) & Eje X que abarca el de todas las fases, espesor medio, tabla y gráfico;
+  primer cálculo. \\
+\metodo{crearPanelLateral} (120) & Paneles «Composición», «Vista», «Exportar» y «Cálculo». \\
+\metodo{leerFracciones}, \metodo{actualizarSuma} (231, 237) & Fracciones de los spinners y
+  aviso si no suman 100\,\% (se normalizan). \\
+\metodo{recalcular} (245) & Cálculo en segundo plano (sección~\ref{sec:flujo-solapar}). \\
+\metodo{mostrarResultado} (292) & Gráfico, tabla y caja «Cálculo». \\
+\metodo{area}, \metodo{profundidad} (341, 350) & $\int(1-T/T_\text{fondo})\,dv$ por
+  trapecios y $\max(1-T/T_\text{fondo})$. \\
+\metodo{exportarDatos}, \metodo{escribirDatos} (356, 375) & Archivo de texto con la
+  composición en comentarios \texttt{\#} y las columnas absolutas y normalizadas
+  (\texttt{Locale.ROOT}: punto decimal). \\
+\metodo{guardarImagen} (405) & PNG del gráfico. \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 %----------------------------------------------------------------------
 \subsection{\clase{Configuracion}}
@@ -637,8 +855,8 @@ Estado & \texttt{archivo}: las propiedades de \archivo{interactive\_moss.propert
   leídas una vez al cargar la clase (\lin{Configuracion.java}{31}). Clase
   \texttt{final} con constructor privado: solo métodos estáticos. \\
 Habla con & Nadie: es consultada por \clase{ModificarScript\_Py},
-  \clase{EjecutarInteractivo}, \clase{EjecutarPython}, los selectores,
-  \clase{ControlesFisicos} y \clase{Interactive\_Moss}. \\
+  \clase{EjecutarInteractivo}, \clase{EjecutarPython}, \clase{CalcularSolapamiento}, los
+  selectores, \clase{ControlesFisicos} y \clase{VentanaSimulacion}. \\
 \end{ficha}
 
 \begin{table}[H]
@@ -679,15 +897,15 @@ Papel & Lanzar un proceso externo y esperar a que termine, convirtiendo un fallo
   motor en una excepción Java con un mensaje útil. \\
 Estado & Ninguno. Clase de paquete (sin \texttt{public}) con métodos estáticos. \\
 Habla con & \clase{Configuracion} (carpeta de trabajo). La usan
-  \clase{ModificarScript\_Py} y \clase{EjecutarInteractivo}. \\
+  \clase{ModificarScript\_Py}, \clase{EjecutarInteractivo} y \clase{CalcularSolapamiento}. \\
 \end{ficha}
 
 \begin{itemize}
-  \item \metodo{ejecutar(List<String> comando)} (línea 23): crea el
+  \item \metodo{ejecutar(List<String> comando)} (línea 24): crea el
     \texttt{ProcessBuilder}, une \texttt{stderr} a \texttt{stdout}
     (\metodo{redirectErrorStream(true)}), fija el directorio del proceso en la carpeta de
     trabajo (ahí escribe Nexus sus \archivo{fit\_id\_*.txt}) y llama a \metodo{esperar}.
-  \item \metodo{esperar(Process)} (línea 33): lee la salida línea a línea hasta el final
+  \item \metodo{esperar(Process)} (línea 34): lee la salida línea a línea hasta el final
     (si no se leyera, el proceso podría bloquearse al llenarse el búfer), la copia a la
     consola de Java, guarda las \texttt{LINEAS\_ERROR} = 15 últimas en un
     \texttt{ArrayDeque} y, si el código de salida no es 0, lanza una
@@ -702,17 +920,20 @@ Es bloqueante: llámala siempre desde un hilo que no sea el EDT.
 Papel & Traducir los parámetros de Java a la línea de comandos del subcomando
   \texttt{espectro}. El nombre es histórico: antes editaba una plantilla de script. \\
 Estado & Un campo por parámetro (\texttt{material}, \texttt{isotopo},
-  \texttt{magneticField}, \ldots, \texttt{velocidadMin}, \texttt{velocidadMax}).
+  \texttt{magneticField}, \ldots, \texttt{velocidadMin}, \texttt{velocidadMax},
+  \texttt{canales}, \texttt{onda}, \texttt{rutaCanales}).
   Se crea un objeto nuevo en cada clic de \emph{Generar}. \\
 Habla con & \clase{Configuracion} (comando base) y \clase{EjecutarPython}. \\
 \end{ficha}
 
-Todos los setters son triviales. \metodo{run(rutaSalida)} (línea 48) une el comando base
+Todos los setters son triviales. \metodo{run(rutaSalida)} (línea 56) une el comando base
 con las opciones en el mismo orden que la tabla de la sección~\ref{sec:cli}; las
 velocidades van con \texttt{=} (\texttt{-{}-velocidad-min=-10.0}) para que argparse no tome
 el signo menos por una opción, y \texttt{-{}-isotropico} se añade solo si es \texttt{true}.
 Envía \texttt{-{}-espesor} con el espesor que atraviesa el haz (el de la muestra entre el coseno
-de su inclinación, en nm). \emph{No envía} \texttt{-{}-canales}: el motor usa 512.
+de su inclinación, en nm), \texttt{-{}-canales} y \texttt{-{}-onda}. Con una onda distinta de
+\texttt{lineal}, \texttt{-{}-salida} recibe el espectro plegado y se añade
+\texttt{-{}-salida-canales} con la ruta del espectro por canal.
 
 %----------------------------------------------------------------------
 \subsection{\clase{EjecutarInteractivo}}
@@ -723,10 +944,47 @@ Estado & Ninguno. \\
 Habla con & \clase{Configuracion} y \clase{EjecutarPython}. \\
 \end{ficha}
 
-\metodo{run(material, isotopo, vmin, vmax)} (línea 17) bloquea hasta que se cierra la
-ventana interactiva. Solo pasa material, isótopo y rango: los parámetros hiperfinos de la
-ventana principal \emph{no} se transmiten; la ventana interactiva empieza con sus propios
-valores por defecto.
+\metodo{run(List<String> argumentos)} (línea 18) bloquea hasta que se cierra la
+ventana interactiva. Recibe ya hechos los argumentos de \texttt{moss\_engine interactivo}
+(material, isótopo, intervalo, modo y valores; los prepara
+\clase{VentanaSimulacion.argumentosInteractivo}) y solo les antepone el subcomando.
+
+%----------------------------------------------------------------------
+\subsection{\clase{ParametrosFase}}
+
+\begin{ficha}
+Papel & Un \texttt{record} con los parámetros de Nexus de una fase, tal como se enviaron al
+  generar el último espectro de una ventana (en modo físico, ya traducidos), más el número
+  de la ventana, el modo («Nexus» o «Físico, 300 K») y su intervalo de velocidades. \\
+Estado & Los campos del \texttt{record}: inmutable. \\
+Habla con & Lo crea \clase{VentanaSimulacion} con \metodo{desde(numero, material, isotopo,
+  parameterH)} (línea 18); lo leen \clase{VentanaSolapamiento} y
+  \clase{CalcularSolapamiento}. \\
+\end{ficha}
+
+\metodo{nombre()} da «\#N material». \metodo{json(fraccion)} (línea 32) escribe el objeto de
+la fase para el motor, con las mismas claves que \metodo{crear\_material} de
+\archivo{moss\_engine.py} y los números con \texttt{Double.toString} (punto decimal);
+\metodo{texto(s)} pone una cadena entre comillas escapando \texttt{\textbackslash} y
+\texttt{"}.
+
+%----------------------------------------------------------------------
+\subsection{\clase{CalcularSolapamiento}}
+
+\begin{ficha}
+Papel & El subcomando \texttt{solapar}: escribe la entrada, lanza el motor y lee la salida. \\
+Estado & Ninguno (clase \texttt{final} con constructor privado). La constante
+  \texttt{CANALES} = 512. \\
+Habla con & \clase{Configuracion}, \clase{EjecutarPython}; la usa \clase{VentanaSolapamiento}. \\
+\end{ficha}
+
+\metodo{calcular(fases, fracciones, espesorNm, vmin, vmax, nombre)} (bloqueante, llamar
+fuera del EDT) construye a mano el JSON (\texttt{isotopo}, \texttt{velocidad\_min},
+\texttt{velocidad\_max}, \texttt{canales}, \texttt{espesor} y la lista \texttt{fases}), lo
+escribe en \archivo{<nombre>.json} de la carpeta de trabajo, ejecuta el motor y devuelve
+\metodo{leer(salida, n)} (línea 57): comprueba que cada fila tenga $3 + 2n$ columnas y las
+reparte en el \texttt{record} \texttt{Resultado(velocidades, total, totalFondo, fases,
+fasesFondo)}.
 
 %----------------------------------------------------------------------
 \subsection{\clase{Material\_Selector} e \clase{Isotope\_Selector}}
@@ -766,22 +1024,25 @@ Habla con & \clase{TxT\_Reader} y \clase{Configuracion} para leer los archivos; 
 Papel & El panel «Parámetros Hiperfinos» y, sobre todo, \emph{la fuente de los valores que
   se envían al motor}. Decide, según el modo, si un valor sale de un slider o de
   \clase{ControlesFisicos}. \\
-Estado & Los sliders (líneas 11--20) y la casilla «Isotrópico»; \texttt{fisicos} (la
-  instancia de \clase{ControlesFisicos}); \texttt{modoFisico}; los paneles
+Estado & Los sliders (líneas 11--20) y la casilla «Isotrópico»; \texttt{fisicos},
+  \texttt{muestra} y \texttt{velocidad} (las instancias de \clase{ControlesFisicos},
+  \clase{ControlesMuestra} y \clase{ControlesVelocidad}); \texttt{modoFisico}; los paneles
   \texttt{zonaModo}, \texttt{panelNexus}, \texttt{panelFisico}, \texttt{panelAngulosCuadrupolo}
   y \texttt{checkPanel}; el botón de modo y el de áreas de picos. \\
 Habla con & \clase{ControlesFisicos} (crea su panel y su botón de áreas, le reenvía material
-  e isótopo y le pregunta los valores físicos). La lee
-  \clase{Interactive\_Moss} al pulsar \emph{Generar}. \\
+  e isótopo y le pregunta los valores físicos), \clase{ControlesMuestra} y
+  \clase{ControlesVelocidad} (crea sus paneles y les pregunta). La lee
+  \clase{VentanaSimulacion} al pulsar \emph{Generar} o \emph{Interactive}, y
+  \clase{ParametrosFase.desde} al generar. \\
 \end{ficha}
 
-\paragraph{Construcción del panel} (\metodo{crearPanelHyperfine}, línea 31). De arriba
+\paragraph{Construcción del panel} (\metodo{crearPanelHyperfine}, línea 40). De arriba
 abajo: fila de botones (\emph{Set HF (Manual)}, cambio de modo y, solo en modo físico,
 \emph{Áreas de picos}), \texttt{zonaModo} (que contiene \texttt{panelNexus} con campo
 magnético, Lamb-Mössbauer y ángulo $\theta$ del campo, o el panel de
 \clase{ControlesFisicos}), los sliders comunes y la casilla «Isotrópico». Cada slider se
 crea con \metodo{crearFilaSlider(nombre, min, max, valor, divisor, unidad, padre)}
-(línea 132): una fila con etiqueta, slider y un \texttt{JLabel} que muestra
+(línea 141): una fila con etiqueta, slider y un \texttt{JLabel} que muestra
 \texttt{slider/divisor} y se actualiza con un \texttt{ChangeListener}.
 
 \paragraph{Sliders enteros.} Un \texttt{JSlider} solo admite enteros; el valor real es
@@ -809,11 +1070,15 @@ A2/A3 & \clase{ControlesFisicos} & 0--400 & 100 & 0--4 \\
 A+/A$-$ & \clase{ControlesFisicos} & 60--300 & 100 & 0.6--3 \\
 Espesor & \clase{ControlesMuestra} & 1--1000 & 10 & 0.1--100 µm \\
 Ángulo muestra & \clase{ControlesMuestra} & 0--800 & 10 & 0--80° \\
+Frecuencia & \clase{ControlesVelocidad} & 1--100 & 1 & 1--100 Hz \\
+Amplitud & \clase{ControlesVelocidad} & 1--1000 & 1 & 1--1000 µm \\
 \bottomrule
 \end{tabular}
 \end{table}
+Las velocidades mínima y máxima del modo Nexus no son sliders sino \texttt{JSpinner} con
+valores reales ($-100$ a 100\,mm/s, paso 0.5), y los canales, un combo (128 a 2048).
 
-\paragraph{Getters: qué se envía al motor} (líneas 256--290). Es la parte que hay que
+\paragraph{Getters: qué se envía al motor} (líneas 313--345). Es la parte que hay que
 entender para saber qué recibe Nexus:
 
 \begin{table}[H]
@@ -837,18 +1102,24 @@ Getter & Modo Nexus & Modo físico \\
 \metodo{getQuadrupoleAlpha()}, \metodo{getQuadrupoleGamma()} & slider/10 & 0° \\
 Cuadrupolo, $\eta$, broadening & slider/divisor & igual \\
 \metodo{getEspesor()} & \multicolumn{2}{l}{\metodo{muestra.getEspesorEfectivoNm()}: espesor$/\cos\psi$ en nm, en los dos modos} \\
+\metodo{getVelocidadMin()}, \metodo{getVelocidadMax()} & spinners & $\mp v_\text{max}$ del transductor \\
+\metodo{getCanales()} & \multicolumn{2}{l}{combo de canales, en los dos modos} \\
+\metodo{getOnda()} & \texttt{lineal} & \texttt{triangular}, \texttt{sinusoidal} o \texttt{cuadrada} \\
 \bottomrule
 \end{tabularx}
 \caption{Valor que devuelve cada getter según el modo.}
 \label{tab:getters}
 \end{table}
 
-\paragraph{Otros métodos.} \metodo{crearPanelMuestra()} (116, crea el panel «Muestra» de
-\clase{ControlesMuestra} y conecta su oyente), \metodo{actualizarAnguloCampo()} (127, pasa a
+\paragraph{Otros métodos.} \metodo{crearPanelMuestra()} (118, crea el panel «Muestra» de
+\clase{ControlesMuestra} y conecta su oyente), \metodo{crearPanelVelocidad()} (129, crea el
+panel «Velocidad» en el modo actual), \metodo{actualizarAnguloCampo()} (136, pasa a
 \clase{ControlesMuestra} el ángulo del campo con el haz: el externo en modo físico, «Campo
-$\theta$» en el otro), \metodo{cambiarModo()} (163), \metodo{setMaterial}/\metodo{setIsotopo}
-(177--178, reenvío) y \metodo{mostrarDialogoSetHF} (194), descritos en la
-sección~\ref{sec:flujos}.
+$\theta$» en el otro), \metodo{cambiarModo()} (172), \metodo{argumentosInteractivo()} (192,
+los controles en bruto para la ventana interactiva), \metodo{descripcionModo()} (220, «Nexus»
+o «Físico, 300 K», para el solapamiento), \metodo{descripcionVelocidad()} (229),
+\metodo{setMaterial}/\metodo{setIsotopo} (232--233, reenvío) y \metodo{mostrarDialogoSetHF}
+(249), descritos en la sección~\ref{sec:flujos}.
 
 %----------------------------------------------------------------------
 \subsection{\clase{ControlesFisicos}}
@@ -908,7 +1179,10 @@ Método (línea) & Qué hace \\
   que da A2/A3 con la normal más la inclinación de la muestra, o 0° en un polvo. \\
 \metodo{getQuadrupoleBeta()} (440) & Ángulo $\beta$ del EFG que da A+/A$-$ con la normal más
   la inclinación de la muestra, o 0° en un polvo. \\
-\metodo{cargarDatos()}, \metodo{leerPares()} (453, 485) & Lectura de los archivos
+\metodo{argumentosInteractivo()} (446) & Los controles en bruto como opciones de
+  \texttt{moss\_engine interactivo -{}-modo=fisico}; de los campos de texto, el último valor
+  válido. \\
+\metodo{cargarDatos()}, \metodo{leerPares()} (473, 505) & Lectura de los archivos
   \texttt{clave=valor} (ignora líneas vacías y \texttt{\#}). \\
 \bottomrule
 \end{tabularx}
@@ -951,6 +1225,43 @@ Nexus $\varphi$ y $\gamma$ usan los mismos ejes). Un campo externo es del labora
 En modo Nexus los ángulos son los del haz tal cual y $\psi$ solo cambia el espesor.
 
 %----------------------------------------------------------------------
+\subsection{\clase{ControlesVelocidad}}
+\label{sec:velocidad}
+
+\begin{ficha}
+Papel & El panel «Velocidad» de la columna izquierda: el eje X del espectro. En modo Nexus,
+  el intervalo y los canales; en modo físico, el transductor (forma de onda, frecuencia,
+  amplitud) y los canales. \\
+Estado & \texttt{modoFisico}; un \texttt{CardLayout} (\texttt{tarjetas}) con los dos juegos
+  de controles; los dos spinners, el combo de la onda, los sliders de frecuencia y amplitud,
+  el combo de canales (común) y la etiqueta de información. \\
+Habla con & Su dueño \clase{HyperfineParameter}, que lo crea, le cambia el modo y le pregunta
+  los valores. \\
+\end{ficha}
+
+\paragraph{El \texttt{enum} \texttt{Onda}.} Cada forma de onda tiene su texto, su código (el
+valor de \texttt{-{}-onda}) y el factor de $v_\text{max} = \text{factor}\cdot A\cdot f$:
+8 (triangular: el recorrido $2A$ se hace en $T/4$ de subida y $T/4$ de bajada de la
+velocidad), $2\pi$ (sinusoidal) y 4 (cuadrada: $2A$ a velocidad constante en $T/2$). Para
+añadir una forma de onda hay que añadir aquí su constante y en el motor su caso en
+\metodo{velocidades\_canales} (sección~\ref{sec:recetas}).
+
+\begin{itemize}
+  \item \metodo{crearPanel()} (línea 57): por defecto, $\pm10$\,mm/s en modo Nexus y 25\,Hz y
+    50\,µm en modo físico (que dan $\pm10$\,mm/s con la triangular), 512 canales. Los
+    oyentes de los spinners mantienen el mínimo por debajo del máximo.
+  \item \metodo{setModoFisico(fisico)} (153): muestra la tarjeta del modo y actualiza.
+  \item \metodo{actualizar()} (162): la línea de información. Modo Nexus: $\Delta v$ entre
+    canales. Triangular: $\Delta v = 4v_\text{max}/N$, el tiempo por canal $1/(fN)$ y las
+    $N/2$ velocidades del espejo. Sinusoidal: $\Delta v$ de
+    $v_\text{max}(1-\cos(2\pi/N))$ en los extremos a $2\pi v_\text{max}/N$ en el centro.
+    Cuadrada: duración del semiperiodo y $N$ pasos de $2v_\text{max}/N$.
+  \item \metodo{getVelocidadMin/Max()}, \metodo{getCanales()}, \metodo{getOnda()} (197--202):
+    lo que se envía al motor (tabla~\ref{tab:getters}). \metodo{descripcion()} (205): texto
+    para la barra «Vista» («triangular, 25 Hz, 50 µm» o «Lineal»).
+\end{itemize}
+
+%----------------------------------------------------------------------
 \subsection{\clase{FisicaMossbauer}}
 
 \begin{ficha}
@@ -991,32 +1302,71 @@ el solapamiento de las colas). El significado físico de cada una está en el in
 %----------------------------------------------------------------------
 \subsection{\clase{RangoVelocidad}}
 
-Guarda \texttt{minimo} y \texttt{maximo} (por defecto $\pm10$\,mm/s). \metodo{descripcion()}
+Guarda \texttt{minimo} y \texttt{maximo} (por defecto $\pm10$\,mm/s, o los que se le pasen
+al constructor). \metodo{descripcion()}
 da el texto del botón (con \texttt{String.format}, así que muestra coma decimal en un
 sistema en español; es solo texto, no se envía al motor). \metodo{mostrarDialogo(padre)}
-pide los dos valores en bucle, acepta coma o punto y exige mín $<$ máx. La leen
-\clase{Interactive\_Moss} (para \emph{Generar} y para \emph{Interactive}).
+pide los dos valores en bucle, acepta coma o punto, exige mín $<$ máx y devuelve
+\texttt{true} solo si cambiaron. Hoy solo la usa \clase{VentanaSolapamiento}, para su eje X;
+las ventanas de simulación usan \clase{ControlesVelocidad}.
 
 %----------------------------------------------------------------------
 \subsection{\clase{SpectrumPanel}}
 
 \begin{ficha}
-Papel & La gráfica de la ventana principal, dibujada a mano con Java2D. \\
-Estado & Listas \texttt{voltajes} (en realidad velocidades: nombre histórico) e
-  \texttt{intensidades}, y sus mínimos y máximos. \\
+Papel & La gráfica de una ventana de simulación, dibujada a mano con Java2D. \\
+Estado & Listas \texttt{voltajes} (en realidad velocidades o canales: nombre histórico) e
+  \texttt{intensidades}, sus mínimos y máximos, el color de la línea y el título y el
+  formato del eje X. \\
 Habla con & \clase{TxT\_Reader} para leer el archivo; la crea y la actualiza
-  \clase{Interactive\_Moss}. \\
+  \clase{VentanaSimulacion}. \\
 \end{ficha}
 
 \begin{itemize}
-  \item \metodo{cargarDesdeArchivo(ruta)} (estático, línea 181) y
-    \metodo{actualizarDesdeArchivo(ruta)} (línea 35): leen el archivo saltando la primera
-    línea (cabecera), separan por espacios y descartan las líneas no numéricas.
-  \item \metodo{setDatos} (línea 59): guarda los datos, recalcula los extremos y llama a
+  \item \metodo{actualizarDesdeArchivo(ruta, columnaX, columnaY)} (línea 56): lee el archivo
+    saltando la primera línea (cabecera), separa por espacios, toma esas dos columnas y
+    descarta las líneas no numéricas. Sin columnas (línea 51), toma la 0 y la 1. Para la
+    vista por canal se leen la 0 (canal) y la 2 (intensidad).
+  \item \metodo{setColorLinea(color)} (38) y \metodo{setEjeX(titulo, formato)} (44): el color
+    de la ventana; «Velocidad (mm/s)» con \texttt{\%.2f} o «Canal» con \texttt{\%.0f}.
+  \item \metodo{setDatos} (línea 80): guarda los datos, recalcula los extremos y llama a
     \metodo{repaint()}.
-  \item \metodo{paintComponent} (línea 79): ejes con margen de 50\,px, cuadrícula de
-    10$\times$8, etiquetas con dos decimales, la curva como segmentos azules y los títulos
-    de los ejes (el del eje Y, rotado). Los ejes se ajustan a los extremos de los datos.
+  \item \metodo{paintComponent} (línea 100): ejes con margen de 50\,px, cuadrícula de
+    10$\times$8, etiquetas con el formato del eje X, la curva como segmentos de 1.5\,px en
+    el color de la ventana y los títulos de los ejes (el del eje Y, rotado). Los ejes se
+    ajustan a los extremos de los datos.
+  \item \metodo{cargarDesdeArchivo(ruta)} (estático, línea 203): ya no se usa (cada ventana
+    empieza vacía).
+\end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{GraficoSolapamiento}}
+
+\begin{ficha}
+Papel & La gráfica de la ventana de solapamiento: cada fase en su color y el total en negro
+  y más grueso, con leyenda y un cursor que muestra los valores bajo el ratón. También da
+  los colores de las ventanas. \\
+Estado & \texttt{datos} (el \texttt{Resultado}), los nombres y colores de la leyenda,
+  \texttt{visibles} (por fase), las banderas \texttt{normalizar}, \texttt{separar} y
+  \texttt{mostrarTotal}, y \texttt{cursorX}. \\
+Habla con & La crea \clase{VentanaSolapamiento}; \clase{VentanaSimulacion} usa sus métodos
+  estáticos de color. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \metodo{colorFase(numero)} (línea 66): la paleta de Okabe-Ito (distinguible con
+    daltonismo) ampliada a 10 colores, que se repiten a partir de la ventana 11.
+    \metodo{icono(color, lado)} (71): el cuadrado de color de títulos, casillas y tablas.
+  \item \metodo{setDatos} (85) y los \texttt{set} de la vista (96--99): guardan y repintan.
+  \item Series (103--143): \metodo{total()} y \metodo{fase(i)} dividen por el fondo si la vista
+    es normalizada; \metodo{base} es la línea base (1, o el máximo del fondo sin normalizar);
+    \metodo{desplazamientos} baja cada fase visible un paso (la mayor profundidad, más un
+    15\,\%) en la vista separada.
+  \item \metodo{pintar} (170): rango Y de lo visible con un 5\,\% de margen, líneas base
+    discontinuas, fases y, encima, el total; después la leyenda (arriba o abajo, donde
+    estorbe menos) y el cursor. \metodo{paintComponent} (152) la llama con el tamaño del
+    componente; \metodo{guardarImagen} (158), sin cursor y al doble de resolución.
+  \item \texttt{record Escala} (409): conversión entre datos y píxeles.
 \end{itemize}
 
 %----------------------------------------------------------------------
@@ -1036,8 +1386,8 @@ aplicación, solo deja vacío el combo o la tabla correspondiente.
 
 \begin{ficha}
 Papel & Programa de línea de comandos y único punto de entrada de Python. Traduce
-  argumentos a objetos de Nexus, o abre la ventana interactiva, o genera los archivos de
-  datos de la interfaz. \\
+  argumentos a objetos de Nexus, o calcula el solapamiento de varias fases, o abre la
+  ventana interactiva, o genera los archivos de datos de la interfaz. \\
 Estado & Ninguno: cada ejecución es independiente. \\
 Habla con & Java (por argumentos, salida estándar, código de salida y archivos), Nexus
   (\texttt{import nexus}) e \archivo{InteractiveSpectrum.py} (lo importa). \\
@@ -1045,20 +1395,29 @@ Habla con & Java (por argumentos, salida estándar, código de salida y archivos
 
 \paragraph{Estructura del archivo.}
 \begin{description}
-  \item[Líneas 14--17.] Fija \texttt{LC\_ALL}, \texttt{LC\_NUMERIC} y \texttt{LANG} a
+  \item[Líneas 15--18.] Fija \texttt{LC\_ALL}, \texttt{LC\_NUMERIC} y \texttt{LANG} a
     \texttt{C} \emph{antes} de importar nada, para que ninguna biblioteca escriba o lea
     números con coma decimal.
-  \item[Línea 23, \metodo{comando\_espectro(args)}.] Ver más abajo.
-  \item[Línea 73, \metodo{comando\_interactivo(args)}.] Reescribe \texttt{sys.argv} como
-    \texttt{[programa, material, isótopo, vmin, vmax]} e importa
-    \texttt{InteractiveSpectrum}. Ese módulo es un script que hace todo su trabajo al
-    importarse (lee \texttt{sys.argv}, crea la ventana y entra en \metodo{mainloop}), así que
-    la importación no vuelve hasta que se cierra la ventana. Se hace así para que
-    PyInstaller genere un único ejecutable con los dos programas.
-  \item[Línea 80, \metodo{comando\_listar(args)}.] Ver más abajo.
-  \item[Línea 135, \metodo{main()}.] Define los tres subparsers de argparse, cada uno con
+  \item[Línea 23, \metodo{crear\_material(p)}.] Material de biblioteca con un sitio
+    hiperfino a partir de un diccionario con las claves de las opciones de
+    \texttt{espectro} (\texttt{material}, \texttt{campo\_magnetico}, \ldots). Lo usan
+    \texttt{espectro} (con \texttt{vars(args)}) y \texttt{solapar} (con cada fase del JSON).
+  \item[Línea 50, \metodo{calcular\_transmision(capas, isotopo, velocidades)}.] Muestra con
+    esas capas, experimento y \metodo{Calculate()}; devuelve la transmisión.
+  \item[Líneas 72--95.] \texttt{REJILLA\_ONDA} = 8192, \texttt{SUBMUESTRAS} = 16 y
+    \metodo{velocidades\_canales(onda, vmin, vmax, canales)}: la velocidad de cada submuestra
+    de cada canal en un periodo (ver más abajo).
+  \item[Línea 98, \metodo{comando\_espectro(args)}.] Ver más abajo.
+  \item[Línea 143, \metodo{comando\_solapar(args)}.] Ver más abajo.
+  \item[Línea 191, \metodo{comando\_interactivo(args)}.] Importa \texttt{InteractiveSpectrum}
+    y llama a \metodo{iniciar(args)}, que no vuelve hasta que se cierra la ventana. El
+    módulo se importa desde aquí para que PyInstaller genere un único ejecutable con los dos
+    programas.
+  \item[Línea 196, \metodo{comando\_listar(args)}.] Ver más abajo.
+  \item[Línea 257, \metodo{main()}.] Define los cuatro subparsers de argparse, cada uno con
     \metodo{set\_defaults(func=\ldots)}; comprueba que \texttt{velocidad\_min <
-    velocidad\_max} y llama a \texttt{args.func(args)}.
+    velocidad\_max} y que con onda triangular o sinusoidal el número de canales sea par, y
+    llama a \texttt{args.func(args)}.
 \end{description}
 Nexus, NumPy y SciPy se importan \emph{dentro} de cada función: \texttt{-{}-help} y los
 errores de argumentos responden al instante, sin cargar Nexus.
@@ -1067,25 +1426,62 @@ errores de argumentos responden al instante, sin cargar Nexus.
 objetos de Nexus de dentro afuera:
 
 \begin{lstlisting}[language=Python]
-material = nx.Material.Template(getattr(nx.lib.material, args.material))  # copia editable
-layer    = nx.Layer(id="Layer", material=material, thickness=args.espesor)  # nm
+# crear_material(p)
+material = nx.Material.Template(getattr(nx.lib.material, p["material"]))  # copia editable
 site     = nx.Hyperfine(magnetic_field=..., magnetic_theta=..., isotropic=...,
                         isomer=..., quadrupole=..., quadrupole_alpha=..., ...,
                         broadening=..., weight=1.0)
 material.hyperfine_sites = [site]
-material.lamb_moessbauer = args.lamb_moessbauer   # en el material, no en Hyperfine
-sample   = nx.Sample(layers=[layer])
+material.lamb_moessbauer = p["lamb_moessbauer"]   # en el material, no en Hyperfine
+# comando_espectro
+layer    = nx.Layer(id="Layer", material=crear_material(vars(args)), thickness=args.espesor)  # nm
+# calcular_transmision(capas, isotopo, velocities)
+sample   = nx.Sample(layers=capas)
 exp      = nx.Experiment(beam=nx.Beam(polarization=0), objects=[sample],
-                         isotope=getattr(nx.lib.moessbauer, args.isotopo))
-spectrum = nx.MoessbauerSpectrum(experiment=exp, velocity=np.linspace(vmin, vmax, canales))
+                         isotope=getattr(nx.lib.moessbauer, isotopo))
+spectrum = nx.MoessbauerSpectrum(experiment=exp, velocity=velocities)
 intensity = np.real(np.array(spectrum.Calculate())).flatten()
-np.savetxt(args.salida, ..., header='Velocidad (mm/s), Intensidad', comments='')
 \end{lstlisting}
 
 \texttt{Material.Template} crea una copia del material de biblioteca, para no modificar el
 objeto compartido. Un único sitio hiperfino con peso 1. Si algo falla (un nombre que no
 existe, un valor que Nexus rechaza), Python termina con una traza y código de salida
 distinto de 0, y Java muestra sus últimas 15 líneas.
+
+Con \texttt{-{}-onda lineal} (lo que envían los controles de Nexus), las velocidades son
+\texttt{np.linspace(vmin, vmax, canales)} y se escribe \texttt{-{}-salida} con dos columnas,
+como siempre. Con una forma de onda:
+\begin{enumerate}
+  \item Nexus calcula en una rejilla uniforme y ordenada de \texttt{REJILLA\_ONDA} = 8192
+    velocidades entre \texttt{vmin} y \texttt{vmax} (no se le pasan directamente las
+    velocidades de los canales, que no son uniformes ni ordenadas).
+  \item \metodo{velocidades\_canales} da una matriz canales $\times$ 16 submuestras con la
+    velocidad en el instante $t = (i + (k+\frac12)/16)/N$ (en periodos) de cada canal $i$:
+    triangular $4t-1$ en la primera mitad y $3-4t$ en la segunda, sinusoidal
+    $-\cos 2\pi t$, ambas escaladas a $[v_\text{min}, v_\text{max}]$. La cuadrada da una sola
+    velocidad por canal, el centro de cada uno de $N$ pasos iguales.
+  \item La transmisión de cada submuestra se interpola en la rejilla (\metodo{np.interp}) y
+    cada canal es la media de sus submuestras; su velocidad, la media de las velocidades.
+  \item Plegado (triangular y sinusoidal): el canal $i$ y el $N-1-i$ se promedian (velocidad
+    e intensidad), lo que da $N/2$ puntos. La cuadrada no se pliega.
+  \item \texttt{-{}-salida} recibe el espectro plegado (\texttt{velocidad intensidad}) y, si
+    se da, \texttt{-{}-salida-canales} el de cada canal (\texttt{canal velocidad intensidad}).
+\end{enumerate}
+
+\paragraph{\metodo{comando\_solapar}: varias fases en una muestra.} Lee el JSON de
+\texttt{-{}-entrada} (sección~\ref{sec:cli}). Cada fase es una capa de espesor
+$\text{espesor}\cdot x_i/\sum x$, con su material de \metodo{crear\_material}; las de fracción
+0 no se incluyen. Calcula, con \texttt{np.linspace(vmin, vmax, canales)}:
+\begin{itemize}
+  \item el total: todas las capas juntas en una muestra (\metodo{calcular\_transmision} con
+    la lista de capas);
+  \item cada fase sola en su capa;
+  \item para cada uno, el \emph{fondo}: el mismo cálculo con \texttt{lamb\_moessbauer = 0}
+    (solo absorción electrónica), que sirve para normalizar.
+\end{itemize}
+Con $n$ fases son $2(n+1)$ cálculos, todos en el mismo proceso. Escribe una cabecera
+\texttt{velocidad total total\_fondo fase1 fase1\_fondo \ldots} y una fila por velocidad con
+\texttt{\%.10g}.
 
 \paragraph{\metodo{comando\_listar}: los archivos de datos de la interfaz.} Recorre
 \texttt{dir(nx.lib.material)} y \texttt{dir(nx.lib.moessbauer)} y escribe en
@@ -1114,18 +1510,19 @@ distinto de 0, y Java muestra sus últimas 15 líneas.
 
 \begin{ficha}
 Papel & Ventana Tkinter que recalcula el espectro con cada slider, simula efectos
-  experimentales y ajusta los parámetros con Nexus. \\
-Estado & Variables globales del módulo: los datos del espectro mostrado
-  (\texttt{current\_velocity}, \texttt{current\_intensity}, \texttt{current\_fit}), los
-  objetos de Nexus fijos (\texttt{material\_base}, \texttt{isotope\_obj}, \texttt{haz}), las
-  variables Tkinter de cada slider (\texttt{var\_*}) y los widgets (\texttt{ventana},
-  \texttt{fig}, \texttt{ax}, \texttt{linea}, \texttt{linea\_fit}, \texttt{canvas},
-  \texttt{btn\_ajustar}). \\
-Habla con & Nexus. Con Java solo a través del proceso: lee \texttt{sys.argv} al
-  empezar, y su salida estándar acaba en la consola de Java. \\
+  experimentales y ajusta los parámetros con Nexus, en modo Nexus o en modo físico. \\
+Estado & Globales del módulo que fija \metodo{iniciar}: \texttt{material\_base},
+  \texttt{isotope\_obj} y \texttt{velocidades}; además, \texttt{haz}. Dentro de
+  \metodo{iniciar}, un diccionario \texttt{estado} (velocidad, intensidad y ajuste mostrados,
+  \texttt{pendiente}, el texto de información, \texttt{orientado} y la casilla «Polvo»
+  elegida), las variables Tkinter (\texttt{var\_*}) y los widgets, que usan las funciones
+  anidadas. \\
+Habla con & Nexus. Con Java solo a través del proceso: recibe los argumentos de
+  \texttt{moss\_engine interactivo}, y su salida estándar acaba en la consola de Java. \\
 \end{ficha}
 
-No es una biblioteca: el archivo se ejecuta de arriba abajo al importarse. Por bloques:
+El módulo define funciones y no hace nada al importarse: \metodo{comando\_interactivo} llama
+a \metodo{iniciar(args)}. Por bloques:
 
 \begin{table}[H]
 \centering
@@ -1134,31 +1531,42 @@ No es una biblioteca: el archivo se ejecuta de arriba abajo al importarse. Por b
 \toprule
 Líneas & Contenido \\
 \midrule
-1--16 & Configuración regional \texttt{C} e importaciones (Tkinter, NumPy, Matplotlib, Nexus). \\
-18--27 & \archivo{interactivo.log} en el directorio actual (la carpeta de trabajo) y
+1--24 & Configuración regional \texttt{C} e importaciones (Tkinter, NumPy, Matplotlib,
+  SciPy, Nexus). \\
+26--35 & \archivo{interactivo.log} en el directorio actual (la carpeta de trabajo) y
   \metodo{log()}, que escribe a la vez en pantalla y en el log. \\
-29--42 & Argumentos (\texttt{sys.argv}): material, isótopo y rango, con valores por defecto
-  (\texttt{Fe}, \texttt{Fe57}, $\pm10$) para poder ejecutar el archivo solo. Objetos de
-  biblioteca \texttt{material\_base} e \texttt{isotope\_obj}. \\
-44--57 & Constantes (\texttt{SEED} = 42, \texttt{NUM\_CANALES} = 512), el haz, el vector de
-  velocidades y las variables globales del espectro. \\
-62--143 & \metodo{calcular\_espectro(params)}: espectro ideal y efectos experimentales. \\
-145--181 & \metodo{actualizar\_espectro(*args)}: lee los sliders, calcula y redibuja. \\
-184--211 & \metodo{guardar\_espectro()}: guarda velocidad, transmisión y, si existe, el ajuste. \\
-216--287 & \metodo{realizar\_ajuste()}: ajuste con Nexus en un hilo aparte. \\
-292--318 & Ventana, figura de Matplotlib (eje X fijo con \metodo{set\_xlim}) y lienzo
-  \texttt{FigureCanvasTkAgg}. El panel de controles se empaqueta antes que la gráfica para
+37--49 & Constantes (\texttt{SEED} = 42, \texttt{NUM\_CANALES} = 512), el haz y las globales
+  que fija \metodo{iniciar}. \\
+51--153 & Modelos de los controles físicos, \emph{copia en Python} de
+  \clase{FisicaMossbauer} y \clase{ControlesFisicos}: \metodo{lamb\_moessbauer},
+  \metodo{doppler\_segundo\_orden}, \metodo{imanacion\_reducida}, \metodo{razon\_sextete},
+  \metodo{angulo\_sextete}, \metodo{angulo\_doblete} y \metodo{estado\_fisico(c)} (campo
+  interno y efectivo, orientación, ángulos $\theta$ y $\beta$, $f$ y Doppler respecto a
+  300\,K); \metodo{transicion\_dipolar()}. \\
+155--229 & \metodo{crear\_sitio}, \metodo{crear\_experimento} y
+  \metodo{calcular\_espectro(params)}: espectro ideal y efectos experimentales. \\
+234--292 & \metodo{iniciar(args)}: material, isótopo y 512 velocidades del intervalo;
+  ventana (el título dice el modo), figura de Matplotlib (eje X fijo con
+  \metodo{set\_xlim}) y lienzo. El panel de controles se empaqueta antes que la gráfica para
   que, si falta espacio, se encoja la gráfica y no los controles. \\
-320--340 & Variables Tkinter y sus valores iniciales. \\
-342--391 & \metodo{agregar\_slider} y la cuadrícula de tres columnas: parámetros hiperfinos,
-  ángulos y $f$, y efectos experimentales; botones \emph{Guardar} y \emph{Ajuste}. \\
-393--394 & Primer cálculo y \metodo{ventana.mainloop()}. \\
+294--432 & \metodo{programar} (agrupa varios cambios en un solo recálculo con
+  \metodo{after\_idle}), \metodo{agregar\_slider} y las tres columnas: «Hiperfinos y
+  muestra» (comunes), la del modo («Muestra y entorno» en modo físico, con los campos del
+  cristal; «Campo, orientación y Lamb-Mössbauer» en modo Nexus) y «Efectos experimentales».
+  Los valores iniciales salen de \texttt{args}. \\
+437--535 & \metodo{leer\_parametros()} (en modo físico, traduce con
+  \metodo{estado\_fisico}), \metodo{sincronizar\_fisicos} («Polvo» y A2/A3 con un campo
+  externo que orienta) y \metodo{texto\_info} (la línea de valores calculados). \\
+536--553 & \metodo{actualizar\_espectro()}: lee los controles, calcula y redibuja. \\
+558--585 & \metodo{guardar\_espectro()}: guarda velocidad, transmisión y, si existe, el ajuste. \\
+590--647 & \metodo{realizar\_ajuste()}: ajuste con Nexus en un hilo aparte. \\
+649--657 & Botones, primer cálculo y \metodo{ventana.mainloop()}. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \paragraph{\metodo{calcular\_espectro}: el modelo de la medida.} Parte del espectro ideal de
-Nexus (como el motor, pero con capa de 3000\,nm) y le aplica, en este orden:
+Nexus (como el motor, con el espesor atravesado que recibe de Java) y le aplica, en este orden:
 \begin{enumerate}
   \item \textbf{Distribución de cuadrupolo}: si \texttt{qs\_sigma} $\ge 0.001$, cinco sitios
     con cuadrupolos entre $QS \pm 2\sigma$ y pesos gaussianos normalizados; si no, un sitio.
@@ -1174,17 +1582,19 @@ Nexus (como el motor, pero con capa de 3000\,nm) y le aplica, en este orden:
 La semilla se fija (\texttt{np.random.seed(42)}) en cada llamada: mover un slider cambia el
 espectro, pero no el patrón de ruido. Devuelve las velocidades $v'$ y la transmisión.
 
-\paragraph{\metodo{actualizar\_espectro}.} Es el \texttt{command} de todos los sliders y de la
-casilla, así que se llama con cada movimiento. Lee las 20 variables Tkinter en un diccionario,
-llama a \metodo{calcular\_espectro}, guarda el resultado en las globales, borra el ajuste
-anterior (\texttt{current\_fit = None}), actualiza los datos de las líneas de Matplotlib,
-reescala el eje Y y pide un redibujado con \metodo{canvas.draw\_idle()}, que Tkinter ejecuta
-cuando queda libre. Tarda unos 75\,ms, casi todo en el dibujo.
+\paragraph{\metodo{actualizar\_espectro}.} Los sliders y casillas no la llaman directamente:
+llaman a \metodo{programar}, que la deja pendiente con \metodo{after\_idle} una sola vez
+aunque cambien varios controles seguidos (por ejemplo, A2/A3 y el ángulo del campo, que se
+mueven juntos). Lee los controles con \metodo{leer\_parametros} (en modo físico, traduce con
+\metodo{estado\_fisico} y sincroniza «Polvo» y A2/A3), llama a \metodo{calcular\_espectro},
+guarda el resultado en \texttt{estado}, borra el ajuste anterior, actualiza las líneas de
+Matplotlib, reescala el eje Y, pide un redibujado con \metodo{canvas.draw\_idle()} y escribe
+la línea de información. Tarda unos 75\,ms, casi todo en el dibujo.
 
 \paragraph{\metodo{realizar\_ajuste}: ajuste sin congelar la ventana.}
 \begin{enumerate}
-  \item En el hilo principal: crea un sitio hiperfino con los valores actuales de los
-    sliders como punto de partida y libera cuatro parámetros (\texttt{.fit = True}):
+  \item En el hilo principal: crea un sitio hiperfino con los valores actuales (en modo
+    físico, ya traducidos) como punto de partida y libera cuatro parámetros (\texttt{.fit = True}):
     isomer shift, campo magnético, cuadrupolo y broadening. Monta capa, muestra,
     experimento y un \texttt{MoessbauerSpectrum} con \texttt{intensity\_data} = los datos
     mostrados.
@@ -1195,30 +1605,40 @@ cuando queda libre. Tarda unos 75\,ms, casi todo en el dibujo.
   \item El hilo principal programa \metodo{comprobar()} cada 100\,ms con
     \metodo{ventana.after}. Cuando el hilo termina: reactiva el botón, muestra el error si lo
     hubo y, si los datos no cambiaron mientras tanto (\texttt{velocidad is
-    current\_velocity}; cada cálculo crea un array nuevo), dibuja la curva en rojo.
+    estado["velocidad"]}; cada cálculo crea un array nuevo), dibuja la curva en rojo y
+    escribe los valores ajustados (en modo físico, el IS incluye el Doppler de segundo orden
+    y el campo es el efectivo).
 \end{enumerate}
 El ajuste usa un único sitio aunque los datos se hayan generado con la distribución de cinco
 sitios, igual que haría un experimentador con un modelo simplificado. Nexus añade por su
 cuenta dos parámetros de escala y fondo (\texttt{ES scaling}, \texttt{ES backgr}).
 
-\paragraph{Sliders de la ventana interactiva.} Valores iniciales, rangos y parámetro de
-Nexus (o del modelo de la medida) que controla cada uno:
+\paragraph{Controles de la ventana interactiva.} Los valores iniciales de los parámetros
+de la muestra son los que llegan de Java (entre paréntesis, el valor por defecto de la opción,
+si se lanza a mano); los de los efectos experimentales son fijos. QS Sigma llega de Java a 0
+(un solo sitio, como en \emph{Generar}).
 \begin{table}[H]
 \centering
-\small
+\footnotesize
 \begin{tabular}{@{}llll@{}}
 \toprule
 Variable & Inicial & Rango & Uso \\
 \midrule
-\texttt{var\_isomer} & 0.35 & $-1$ a 2 mm/s & \texttt{isomer} \\
-\texttt{var\_Bhf} & 0 & 0 a 55 T & \texttt{magnetic\_field} \\
-\texttt{var\_theta}, \texttt{var\_phi} & 0 & 0--180°, 0--360° & dirección del campo \\
-\texttt{var\_QS}, \texttt{var\_qs\_sigma} & 0.8, 0.05 & 0--4, 0--0.5 mm/s & cuadrupolo y su dispersión \\
-\texttt{var\_alpha}, \texttt{\_beta}, \texttt{\_gamma} & 0 & 0--360°, 0--180°, 0--360° & ángulos del cuadrupolo \\
-\texttt{var\_asym} & 0 & 0--1 & $\eta$ \\
-\texttt{var\_lamb} & 0.75 & 0--1 & $f$ \\
-\texttt{var\_broad} & 1 & 1--5 & factor de ensanchamiento \\
-\texttt{var\_iso} & no & casilla & \texttt{isotropic} \\
+\multicolumn{4}{@{}l}{\emph{Comunes}} \\
+\texttt{var\_isomer} & Java (0.35) & $-1$ a 2 mm/s & \texttt{isomer} (a 300\,K en modo físico) \\
+\texttt{var\_QS}, \texttt{var\_qs\_sigma} & Java (0.8, 0.05) & 0--4, 0--0.5 mm/s & cuadrupolo y su dispersión \\
+\texttt{var\_asym}, \texttt{var\_broad} & Java (0, 1) & 0--1, 1--5 & $\eta$, factor de ensanchamiento \\
+\texttt{var\_espesor}, \texttt{var\_ang\_mues} & Java (3\,µm, 0°) & 0.1--100 µm, 0--80° & espesor e inclinación \\
+\multicolumn{4}{@{}l}{\emph{Modo Nexus}} \\
+\texttt{var\_Bhf} & Java (0) & 0 a 55 T & \texttt{magnetic\_field} \\
+\texttt{var\_theta}, \texttt{var\_phi} & Java (0), 0 & 0--180°, 0--360° & dirección del campo \\
+\texttt{var\_alpha}, \texttt{\_beta}, \texttt{\_gamma} & Java (0) & 0--360°, 0--180°, 0--360° & ángulos del cuadrupolo \\
+\texttt{var\_lamb}, \texttt{var\_iso} & Java (0.75, no) & 0--1, casilla & $f$, \texttt{isotropic} \\
+\multicolumn{4}{@{}l}{\emph{Modo físico}} \\
+\texttt{var\_T}, \texttt{var\_Bext}, \texttt{var\_ang\_campo} & Java (300, 0, 0) & 1--1500 K, 0--15 T, 0--180° & entorno \\
+\texttt{var\_sextete}, \texttt{var\_doblete}, \texttt{var\_polvo} & Java (2, 1, sí) & 0--4, 0.6--3, casilla & áreas de los picos \\
+$\theta_D$, spin, $T$ orden, $B_\text{hf}(0)$, orden & Java & campos y menús & cristal (Intro para aplicar) \\
+\multicolumn{4}{@{}l}{\emph{Efectos experimentales}} \\
 \texttt{var\_counts}, \texttt{var\_bg} & $10^5$, 2000 & $10^3$--$10^6$, 0--20000 & cuentas $N_0$, fondo $B$ \\
 \texttt{var\_inst}, \texttt{var\_canal}, \texttt{var\_drift} & 0, 0.01, 0.01 & 0--0.05 & ruido, canal, deriva \\
 \texttt{var\_nonlin}, \texttt{var\_geo} & 0.0002, 0.0005 & 0--0.002, 0--0.005 & $c$, $g$ \\
@@ -1296,9 +1716,17 @@ Java y Python no comparten memoria: todo dato que va de Python a Java pasa por u
 \toprule
 Archivo & Quién lo escribe & Formato y uso \\
 \midrule
-\archivo{Spectrum.txt} & \texttt{espectro} & Primera línea de cabecera
+\archivo{Spectrum\_N.txt} & \texttt{espectro} & Ventana N. Primera línea de cabecera
   (\texttt{Velocidad (mm/s), Intensidad}); después \texttt{velocidad intensidad}
-  separados por espacios. \clase{SpectrumPanel} salta la primera línea y las no numéricas. \\
+  separados por espacios (con forma de onda, ya plegado). \clase{SpectrumPanel} salta la
+  primera línea y las no numéricas. \\
+\archivo{Spectrum\_N\_canales.txt} & \texttt{espectro} (con onda) & Cabecera
+  \texttt{Canal, Velocidad (mm/s), Intensidad}; después \texttt{canal velocidad intensidad},
+  canales numerados desde 1. \\
+\archivo{Solapamiento\_N.json} & Java & Entrada de \texttt{solapar}
+  (sección~\ref{sec:cli}). \\
+\archivo{Solapamiento\_N.txt} & \texttt{solapar} & Cabecera \texttt{velocidad total
+  total\_fondo fase1 fase1\_fondo \ldots}; después una fila por velocidad. \\
 \archivo{Materiales.txt} & \texttt{listar} & Lista estilo Python
   \texttt{['Ag', 'Al', \ldots]} (una línea). Solo instancias de \texttt{nx.Material}. \\
 \archivo{Isotopos.txt} & \texttt{listar} & Igual, con \texttt{dir(nx.lib.moessbauer)};
@@ -1315,8 +1743,10 @@ Archivo & Quién lo escribe & Formato y uso \\
 \archivo{fit\_id\_*.txt} & Nexus (ajuste) & Informes del ajuste; Nexus los escribe en el directorio actual. \\
 \bottomrule
 \end{tabularx}
-\caption{Archivos de intercambio. Los de datos están en la carpeta de scripts;
-\archivo{Spectrum.txt}, el log y los \archivo{fit\_id} en la carpeta de trabajo.}
+\caption{Archivos de intercambio. Los de datos están en la carpeta de scripts; los
+espectros, los del solapamiento, el log y los \archivo{fit\_id} en la carpeta de trabajo.
+Como los números de ventana vuelven a empezar en 1 en cada sesión, los archivos de una
+sesión anterior se sobrescriben.}
 \end{table}
 
 \begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
@@ -1340,9 +1770,13 @@ la interfaz.
   --isomer-shift 0.0 --cuadrupolo 0.8 \
   --cuadrupolo-alpha 0.0 --cuadrupolo-beta 0.0 --cuadrupolo-gamma 0.0 \
   --cuadrupolo-asimetria 0.0 --ensanchamiento 1.0 --lamb-moessbauer 0.796 \
+  --espesor 5000.0 \
   --velocidad-min=-10.0 --velocidad-max=10.0 \
-  --salida ~/.interactive_moss/Spectrum.txt
-# --isotropico se añade solo si la casilla está marcada (y no hay campo que oriente)
+  --canales 512 --onda triangular \
+  --salida ~/.interactive_moss/Spectrum_1.txt \
+  --salida-canales ~/.interactive_moss/Spectrum_1_canales.txt
+# --isotropico se añade solo si la casilla está marcada (y no hay campo que oriente);
+# con los controles de Nexus va --onda lineal y no se envía --salida-canales
 \end{lstlisting}
 
 \begin{cuidado}[Detalles del paso de argumentos]
@@ -1378,13 +1812,43 @@ Opción & Defecto & Significado (y parámetro de Nexus) \\
 \texttt{-{}-lamb-moessbauer} & 0.75 & \flecha\ \texttt{material.lamb\_moessbauer} \\
 \texttt{-{}-espesor} & 5000 & nm \flecha\ \texttt{Layer.thickness} \\
 \texttt{-{}-velocidad-min / -max} & $-10$ / 10 & mm/s; debe cumplirse mín $<$ máx \\
-\texttt{-{}-canales} & 512 & Puntos del espectro \\
-\texttt{-{}-salida} & \footnotesize Spectrum.txt & Archivo de salida \\
+\texttt{-{}-canales} & 512 & Puntos del espectro (con onda, canales del multicanal; par
+  con triangular o sinusoidal) \\
+\texttt{-{}-onda} & \texttt{lineal} & \texttt{lineal}, \texttt{triangular},
+  \texttt{sinusoidal} o \texttt{cuadrada} \\
+\texttt{-{}-salida} & \footnotesize Spectrum.txt & Archivo de salida (con onda, el espectro plegado) \\
+\texttt{-{}-salida-canales} & --- & Con onda: espectro por canal, sin plegar \\
 \bottomrule
 \end{longtable}
 
-\subsubsection*{\texttt{moss\_engine interactivo MATERIAL ISOTOPO [-{}-velocidad-min= -{}-velocidad-max=]}}
-Abre la ventana interactiva (sección~\ref{sec:interactive}).
+\subsubsection*{\texttt{moss\_engine solapar -{}-entrada JSON [-{}-salida ARCHIVO]}}
+Calcula una muestra con varias fases (sección~\ref{sec:engine}); la salida por defecto es
+\archivo{Solapamiento.txt}. La entrada la escribe \clase{CalcularSolapamiento}:
+\begin{lstlisting}
+{"isotopo": "Fe57", "velocidad_min": -10.0, "velocidad_max": 10.0, "canales": 512, "espesor": 5000.0,
+ "fases": [
+  {"nombre": "#1 Fe", "fraccion": 0.5, "material": "Fe", "campo_magnetico": 33.0,
+   "campo_theta": 0.0, "isotropico": true, "isomer_shift": 0.0, "cuadrupolo": 0.0,
+   "cuadrupolo_alpha": 0.0, "cuadrupolo_beta": 0.0, "cuadrupolo_gamma": 0.0,
+   "cuadrupolo_asimetria": 0.0, "ensanchamiento": 1.0, "lamb_moessbauer": 0.796},
+  {"nombre": "#2 Fe", "fraccion": 0.5, ...}
+]}
+\end{lstlisting}
+\texttt{espesor} es el de la muestra entera en nm; \texttt{fraccion} es un peso relativo (el
+motor divide por la suma).
+
+\subsubsection*{\texttt{moss\_engine interactivo MATERIAL ISOTOPO [opciones]}}
+Abre la ventana interactiva (sección~\ref{sec:interactive}). Además de
+\texttt{-{}-velocidad-min=} y \texttt{-{}-velocidad-max=}, acepta \texttt{-{}-modo} (\texttt{nexus} o
+\texttt{fisico}) y los valores iniciales: comunes (\texttt{-{}-isomer-shift},
+\texttt{-{}-cuadrupolo}, \texttt{-{}-qs-sigma}, \texttt{-{}-cuadrupolo-asimetria},
+\texttt{-{}-ensanchamiento}, \texttt{-{}-espesor} en nm, \texttt{-{}-angulo-muestra}), del modo
+Nexus (los mismos nombres que en \texttt{espectro}) y del modo físico
+(\texttt{-{}-temperatura}, \texttt{-{}-campo-externo}, \texttt{-{}-angulo-campo},
+\texttt{-{}-debye}, \texttt{-{}-spin}, \texttt{-{}-temperatura-orden},
+\texttt{-{}-campo-saturacion}, \texttt{-{}-antiferro}, \texttt{-{}-polvo}/\texttt{-{}-no-polvo},
+\texttt{-{}-razon-sextete}, \texttt{-{}-razon-doblete}). Los valores por defecto están en
+\metodo{main()} de \archivo{moss\_engine.py}.
 
 \subsubsection*{\texttt{moss\_engine listar [-{}-carpeta DIR]}}
 Escribe en \texttt{DIR} los cinco archivos de datos generados (sección~\ref{sec:engine}).
@@ -1396,6 +1860,10 @@ Escribe en \texttt{DIR} los cinco archivos de datos generados (sección~\ref{sec
 La explicación física completa (qué es el factor de Lamb-Mössbauer, el modelo de Debye,
 el Doppler de segundo orden, el campo medio y el efecto del campo externo) está en el
 informe técnico. Aquí, solo dónde está cada cosa en el código:
+
+Las fórmulas de los controles físicos están también, copiadas, en
+\archivo{InteractiveSpectrum.py} (líneas 51--153), porque la ventana interactiva las necesita
+en modo físico: un cambio en las de Java hay que repetirlo allí.
 
 \begin{table}[H]
 \centering
@@ -1419,6 +1887,15 @@ Orientación & orientado si $B_\text{ext}>0$ (salvo antiferro ordenado) & \lin{C
 A2/A3 del sextete & $x = 4\sin^2\theta/(1+\cos^2\theta)$ & \lin{FisicaMossbauer.java}{68} \\
 A+/A$-$ del doblete & $r = 3(1+\cos^2\beta)/(5-3\cos^2\beta)$ & \lin{FisicaMossbauer.java}{84} \\
 Espesor atravesado & $d/\cos\psi$ & \lin{ControlesMuestra.java}{118} \\
+Velocidad máxima del transductor & $v_\text{max} = 8Af$, $2\pi Af$, $4Af$ &
+  \lin{ControlesVelocidad.java}{191} (factores en el \texttt{enum} \texttt{Onda}) \\
+Velocidad en cada canal & triangular $4t-1$ / $3-4t$; sinusoidal $-\cos 2\pi t$ &
+  \archivo{moss\_engine.py}, \metodo{velocidades\_canales} \\
+Promedio por canal y plegado & media de 16 submuestras; canales $i$ y $N-1-i$ &
+  \archivo{moss\_engine.py}, \metodo{comando\_espectro} \\
+Capas de las fases & $d_i = d\,x_i/\sum x$; fondo con $f=0$ &
+  \archivo{moss\_engine.py}, \metodo{comando\_solapar} \\
+Área de absorción & $\int(1-T/T_\text{fondo})\,dv$ (trapecios) & \lin{VentanaSolapamiento.java}{341} \\
 $\theta_D$ de cada material & $f_\text{Debye}(300\,\text{K},\theta_D)=f_\text{Nexus}$ &
   \archivo{moss\_engine.py}, \metodo{comando\_listar} \\
 \bottomrule
@@ -1548,10 +2025,33 @@ Controles físicos & \clase{FisicaMossbauer}, \clase{ControlesFisicos} (nuevas),
   & Temperatura, cristal y campo externo en lugar de los parámetros en bruto. \\
 Diálogo manual & \clase{HyperfineParameter}, \clase{ControlesFisicos}
   & Campos según el modo; redondeo; validación de rango; coma decimal. \\
+Áreas de picos y panel «Muestra» & \clase{ControlesFisicos}, \clase{ControlesMuestra} (nueva),
+  \clase{FisicaMossbauer}, \clase{HyperfineParameter}, \archivo{moss\_engine.py}
+  & A2/A3 y A+/A$-$ en lugar de los ángulos; espesor e inclinación de la muestra. \\
+Ventanas de simulación & \clase{Interactive\_Moss} (reescrita), \clase{VentanaSimulacion}
+  (nueva, con lo que antes hacía \metodo{main}), \clase{SpectrumPanel}
+  & Varias fases a la vez, cada una con sus controles y archivos; construcción en el EDT. \\
+Panel «Velocidad» & \clase{ControlesVelocidad} (nueva), \clase{HyperfineParameter},
+  \clase{ModificarScript\_Py}, \clase{VentanaSimulacion}, \archivo{moss\_engine.py}
+  (\texttt{-{}-onda}, \texttt{-{}-salida-canales}) & Intervalo y canales, o transductor con
+  forma de onda, promedio por canal y plegado. \\
+Solapamiento & \clase{VentanaSolapamiento}, \clase{GraficoSolapamiento},
+  \clase{CalcularSolapamiento}, \clase{ParametrosFase} (nuevas), \clase{RangoVelocidad},
+  \archivo{moss\_engine.py} (\texttt{solapar}, \metodo{crear\_material},
+  \metodo{calcular\_transmision}) & Espectro de una aleación y de cada fase, con áreas. \\
+Ventana interactiva & \archivo{InteractiveSpectrum.py} (reorganizada en \metodo{iniciar}),
+  \archivo{moss\_engine.py}, \clase{EjecutarInteractivo}, \clase{HyperfineParameter},
+  \clase{ControlesFisicos} & Arranca con el modo y los valores de la ventana Java;
+  controles físicos, espesor e inclinación. \\
 \bottomrule
 \end{longtable}
 
 \begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+934ca28  Añade ventanas de simulación, solapamiento de fases y controles de velocidad
+f29a0a3  Actualiza la guía técnica y el informe con las áreas de picos y el panel «Muestra»
+b73f2a4  Añade áreas de picos, ángulo del campo y panel «Muestra»
+cdc0d41  Amplía el informe técnico y la guía técnica, y los pasa a pdfLaTeX
+b96858e  Añade el informe técnico y la guía técnica del código
 8c8cfbc  Adapta el diálogo "Set HF (Manual)" al modo de controles
 abc6654  Añade controles físicos como alternativa a los parámetros de Nexus
 07bd258  Elimina restos de desarrollo de la carpeta python
@@ -1577,8 +2077,14 @@ cuatro capas que todos los demás:
     puede ser negativo, usar \texttt{"-{}-campo-phi=" + magneticPhi}.
   \item \clase{HyperfineParameter}: slider con \metodo{crearFilaSlider(\ldots)} y getter
     (que decida qué devolver en cada modo, si aplica).
-  \item \clase{Interactive\_Moss}: \texttt{mdSpy.setMagneticPhi(parameterH.getMagneticPhi());}
-    en la acción de \emph{Generar} (junto a las líneas 56--68).
+  \item \clase{VentanaSimulacion}: \texttt{mdSpy.setMagneticPhi(parameterH.getMagneticPhi());}
+    en \metodo{generar} (junto a las líneas 191--205).
+  \item Si debe llegar también al solapamiento: un campo en \clase{ParametrosFase} (y en
+    \metodo{desde} y \metodo{json}, con la misma clave que lee \metodo{crear\_material}) y
+    \texttt{magnetic\_phi = p["campo\_phi"]} en \metodo{crear\_material}. Si debe llegar a la
+    ventana interactiva: la opción en el subparser \texttt{interactivo}, en
+    \metodo{HyperfineParameter.argumentosInteractivo} y como valor inicial en
+    \metodo{iniciar}.
   \item Probar el motor solo y después desde la interfaz.
 \end{enumerate}
 
@@ -1589,7 +2095,7 @@ cambia también el getter correspondiente. El diálogo manual toma los rangos de
 propio slider, así que no hay que tocarlo.
 
 \subsection{Añadir un botón que lance el motor}
-Copiar el patrón de \emph{Generar} en \clase{Interactive\_Moss}: comprobar la selección,
+Copiar el patrón de \emph{Generar} en \clase{VentanaSimulacion}: comprobar la selección,
 preparar el comando en el EDT, ejecutarlo en \metodo{doInBackground} con
 \metodo{EjecutarPython.ejecutar(Configuracion.comandoMotor() + \ldots)}, y actualizar la
 interfaz o mostrar el error en \metodo{done}. El subcomando nuevo se añade en
@@ -1597,11 +2103,11 @@ interfaz o mostrar el error en \metodo{done}. El subcomando nuevo se añade en
 
 \subsection{Añadir un efecto experimental a la ventana interactiva}
 \begin{enumerate}
-  \item Una variable Tkinter (\texttt{var\_nuevo = tk.DoubleVar(value=\ldots)}) en el bloque
-    de las líneas 320--340.
-  \item Un slider con \metodo{agregar\_slider(fila, columna, texto, var\_nuevo, desde, hasta, paso)};
-    la columna derecha (\texttt{col=4}) tiene hueco a partir de la fila 8.
-  \item Una entrada en el diccionario de \metodo{actualizar\_espectro}.
+  \item Una variable Tkinter (\texttt{var\_nuevo = tk.DoubleVar(value=\ldots)}) junto a las
+    de los efectos experimentales (líneas 419--425 de \archivo{InteractiveSpectrum.py}).
+  \item Un slider con \metodo{agregar\_slider(col\_exp, fila, texto, var\_nuevo, desde, hasta, paso)};
+    la columna \texttt{col\_exp} tiene hueco a partir de la fila 7.
+  \item Una entrada en el diccionario de \metodo{leer\_parametros}.
   \item El efecto en \metodo{calcular\_espectro}, en el punto adecuado de la cadena (antes de
     las cuentas de Poisson si es un efecto sobre la señal; después si es ruido de lectura).
 \end{enumerate}
@@ -1630,7 +2136,29 @@ validación, el redondeo y el tooltip con el rango son automáticos.
     cargarlo en \metodo{cargarDatos()} con \metodo{leerPares()}.
   \item Si es una fórmula, ponerla en \clase{FisicaMossbauer} y compararla con
     \texttt{nexus.theory} si existe allí.
+  \item Repetirlo en la ventana interactiva: el control en la columna del modo físico de
+    \metodo{iniciar}, el cálculo en \metodo{estado\_fisico} y la opción en el subparser
+    \texttt{interactivo} y en \metodo{ControlesFisicos.argumentosInteractivo}.
 \end{enumerate}
+
+\subsection{Añadir una forma de onda}
+\begin{enumerate}
+  \item \clase{ControlesVelocidad}: una constante del \texttt{enum} \texttt{Onda} con su texto,
+    su código y el factor de $v_\text{max} = \text{factor}\cdot A\cdot f$, y su caso en
+    \metodo{actualizar()} (la línea de información).
+  \item \archivo{moss\_engine.py}: el código en \texttt{choices} de \texttt{-{}-onda}, su forma
+    en \metodo{velocidades\_canales} (en función de $t$ entre 0 y 1, escalada a
+    $[v_\text{min}, v_\text{max}]$) y, si no sube y baja, tratarla como la cuadrada en el
+    plegado de \metodo{comando\_espectro} y en la comprobación de canales pares de
+    \metodo{main()}.
+\end{enumerate}
+
+\subsection{Añadir una columna a la tabla del solapamiento}
+Añadir el título en el \texttt{DefaultTableModel} del constructor de
+\clase{VentanaSolapamiento} y el valor, en la misma posición, en las filas que añade
+\metodo{mostrarResultado} (una por fase y la del total, que debe tener el mismo número de
+celdas). Si el dato es de la fase, sale de \clase{ParametrosFase}; si es del cálculo, de
+\texttt{resultado} con los métodos \metodo{area} o \metodo{profundidad} como modelo.
 
 \subsection{Depurar un fallo del motor}
 \begin{enumerate}
@@ -1662,17 +2190,39 @@ No hay pruebas automáticas en el repositorio. Las comprobaciones hechas en la r
     $\leftrightarrow$ ángulo del campo (A2/A3 = 2 pone el campo a 54.7°).
   \item Espesor desde la interfaz (Fe, 33\,T, polvo): A1/A3 = 2.95, 2.77, 2.30 y 1.84 con 0.1,
     5, 25 y 100\,µm.
+  \item Formas de onda con el motor (Fe, 33\,T, $\pm10$\,mm/s, 512 canales): 512 puntos con
+    \texttt{lineal} y \texttt{cuadrada}, 256 plegados más 512 por canal con
+    \texttt{triangular} y \texttt{sinusoidal}; la línea más profunda en $-5.30$ a
+    $-5.35$\,mm/s en los cuatro casos. Con onda triangular y 511 canales, argparse rechaza
+    la orden.
+  \item Dos ventanas de simulación manejadas por reflexión en \texttt{xvfb} (una en modo Nexus,
+    otra en modo físico con onda triangular): cada una escribe sus archivos, la barra
+    «Vista» solo aparece en la segunda, la vista por canal muestra las dos copias en espejo y
+    \clase{ParametrosFase} recoge los valores enviados (en modo físico, $B = 33.71$\,T y
+    $f = 0.796$ a 300\,K).
+  \item Solapamiento de esas dos fases: el motor escribe las siete columnas y la ventana
+    muestra el gráfico, la tabla (áreas 0.121 y 0.128\,mm/s, total 0.247) y el cociente
+    0.993. Con el motor solo, el cociente es 1.000, 0.995 y 0.980 con 0.1, 5 y 25\,µm, y
+    cambiar el orden de las fases deja el total idéntico.
+  \item Ventana interactiva lanzada con \texttt{-{}-modo=nexus} y \texttt{-{}-modo=fisico}:
+    arranca y calcula el primer espectro en los dos modos.
 \end{itemize}
 Para reproducir la prueba de la interfaz sin pantalla:
 \begin{lstlisting}[language=bash]
 xvfb-run -a -s "-screen 0 1280x900x24" java -Dmoss.trabajo=/tmp/trabajo \
     -cp /tmp/clases com.mycompany.interactive_moss.Interactive_Moss
 \end{lstlisting}
+Para probar el solapamiento sin la interfaz, basta un JSON como el de la sección~\ref{sec:cli}:
+\begin{lstlisting}[language=bash]
+~/anaconda3/bin/python python/moss_engine.py solapar --entrada fases.json --salida /tmp/sol.txt
+\end{lstlisting}
 
 %======================================================================
 \section{Problemas conocidos y pendientes}
 \begin{itemize}
   \item Los instaladores de \archivo{dist/} son anteriores a todas las mejoras de la revisión.
+    Al regenerarlos hay que subir la versión (\texttt{-Version}) para que el instalador de
+    Windows actualice una instalación existente.
   \item No se ha comprobado que \texttt{nexus.theory.\allowbreak LambMoessbauerDebye} exista en
     Nexus 1.2.0 (Windows). Si no existe, \texttt{listar} fallará al generar
     \archivo{DebyeMateriales.txt}.
@@ -1684,19 +2234,28 @@ xvfb-run -a -s "-screen 0 1280x900x24" java -Dmoss.trabajo=/tmp/trabajo \
     $I(v')$ se dibuja en $v'$, los puntos caen sobre la curva ideal y el efecto no se ve; para
     simular un transductor no lineal habría que dibujar $I(v')$ frente a las velocidades
     nominales \texttt{velocidades}.
-  \item \textbf{Espesor distinto}: el panel «Muestra» empieza en 5\,µm (lo que usaba el motor),
-    pero la ventana interactiva usa siempre 3000\,nm y no recibe el espesor ni la inclinación,
-    así que los mismos parámetros dan líneas de distinta profundidad en las dos ventanas.
-    Los valores iniciales también difieren (isomer shift 0 frente a 0.35\,mm/s; isotrópico sí
-    frente a no).
   \item \textbf{Unidad del broadening}: las etiquetas dicen «mm/s», pero Nexus lo interpreta como
     un factor sobre la anchura natural (1 = sin ensanchamiento).
-  \item La ventana interactiva no tiene controles físicos y no recibe los parámetros de la
-    ventana principal.
-  \item La interfaz Java se construye en el hilo \texttt{main} y no en el EDT
-    (sección~\ref{sec:arranque}).
+  \item \textbf{Ventana interactiva sin forma de onda}: recibe el intervalo de velocidades,
+    pero usa siempre 512 velocidades uniformes; no simula el transductor ni el plegado.
+  \item \textbf{Fórmulas duplicadas}: los controles físicos de la ventana interactiva repiten
+    en Python las fórmulas de \clase{FisicaMossbauer} y la lógica de \clase{ControlesFisicos}
+    (sección~\ref{sec:fisica}). Si se cambian en un lado y no en el otro, las dos ventanas
+    darán espectros distintos con los mismos controles.
+  \item \textbf{Transductor simplificado}: la frecuencia solo fija $v_\text{max}$ y el tiempo
+    por canal mostrado; no hay respuesta mecánica, vibraciones ni tiempo muerto. La onda
+    cuadrada se calcula como velocidad constante por pasos, pero $v_\text{max} = 4Af$ es la
+    relación de una cuadrada pura entre $\pm v$.
+  \item \textbf{Solapamiento}: siempre 512 canales uniformes (\texttt{CANALES} en
+    \clase{CalcularSolapamiento}), sin forma de onda, un sitio por fase y un solo isótopo.
+    Las fases son una copia tomada al pulsar \emph{Solapar}: si después se regenera una
+    ventana, hay que volver a solapar.
+  \item Los números de ventana empiezan en 1 en cada sesión: \archivo{Spectrum\_1.txt} de una
+    sesión anterior se sobrescribe (las ventanas no lo cargan al abrir, así que no se
+    confunden).
   \item El isótopo inicial (Dy161) no corresponde al material inicial (Ag); hay que
-    usar \emph{Ajustar isótopo}.
+    usar \emph{Ajustar isótopo} en cada ventana nueva.
+  \item \metodo{SpectrumPanel.cargarDesdeArchivo} ya no se usa.
   \item Las áreas de los picos usan las fórmulas de una transición 1/2\,\flecha\,3/2 en
     muestra delgada. Con otros isótopos (la interfaz lo avisa) solo fijan los ángulos, y con
     una muestra gruesa la saturación acerca las razones a 1: A1/A3 solo se cambia con el
