@@ -1,273 +1,235 @@
 package com.mycompany.interactive_moss;
 import com.mycompany.interactive_moss.Python_Scripts.*;
 import java.awt.BorderLayout;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
+import java.awt.Color;
 import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
-import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
-import java.util.concurrent.ExecutionException;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.beans.PropertyVetoException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import javax.swing.JButton;
-import javax.swing.JFileChooser;
+import javax.swing.JDesktopPane;
 import javax.swing.JFrame;
+import javax.swing.JInternalFrame;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.SwingWorker;
+import javax.swing.JToolBar;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.event.MenuEvent;
+import javax.swing.event.MenuListener;
 
+/**
+ * Ventana principal: un escritorio con ventanas internas, como las de un sistema operativo.
+ * Cada ventana de simulación estudia un material por su cuenta (una fase de la aleación) y
+ * «Solapar espectros» abre una ventana de observación con todas las fases juntas.
+ * Cada ventana tiene su propio intervalo de velocidades (eje X), también la de solapamiento.
+ */
 public class Interactive_Moss {
+    private static final int DESPLAZAMIENTO_CASCADA = 30;
+
+    private final JFrame ventana = new JFrame("Simulador de Espectroscopía Mössbauer");
+    private final JDesktopPane escritorio = new JDesktopPane();
+    private int contadorSimulaciones = 0;
+    private int contadorSolapamientos = 0;
 
     public static void main(String[] args) {
-        Material_Selector selectorMaterial = new Material_Selector();
-        Isotope_Selector selectorIsotopo = new Isotope_Selector();
-        HyperfineParameter parameterH = new HyperfineParameter();
-        RangoVelocidad rango = new RangoVelocidad();
+        SwingUtilities.invokeLater(() -> new Interactive_Moss().mostrar());
+    }
 
-        JPanel panelMaterial = selectorMaterial.crearPanelMaterial();
-        JPanel panelIsotopo = selectorIsotopo.crearPanelIsotopo();
-        JPanel panelHyperfino = parameterH.crearPanelHyperfine();
-        // Los controles físicos dependen del material (cristal, magnetismo) y del isótopo (energía, masa)
-        selectorMaterial.alCambiar(parameterH::setMaterial);
-        selectorIsotopo.alCambiar(parameterH::setIsotopo);
+    private void mostrar() {
+        escritorio.setBackground(new Color(96, 110, 128));
 
-        // El espectro se escribe en la carpeta del usuario: la de instalación es de solo lectura
-        String rutaEspectro = Configuracion.archivoTrabajo("Spectrum.txt").toString();
-        SpectrumPanel panelEspectro = SpectrumPanel.cargarDesdeArchivo(rutaEspectro);
+        JButton botonNueva = new JButton("Nueva simulación");
+        botonNueva.setToolTipText("Abre otra ventana de simulación para estudiar otro material (otra fase de la aleación)");
+        botonNueva.addActionListener(e -> nuevaSimulacion());
 
-        // Recuperamos el botón Generar
-        JButton botonGenerar = new JButton("Generar espectro");
-        botonGenerar.addActionListener(e -> {
-            String material = selectorMaterial.getMaterialSeleccionado();
-            String isotopo = selectorIsotopo.getIsotopoSeleccionado();
-            
-            if (material == null || isotopo == null) {
-                JOptionPane.showMessageDialog(null, "Seleccione material e isótopo primero.");
-                return;
-            }
-            
-            ModificarScript_Py mdSpy = new ModificarScript_Py();
-            mdSpy.setMaterial(material);
-            mdSpy.setIsotopo(isotopo);
-            mdSpy.setMagneticField(parameterH.getMagneticField());
-            mdSpy.setMagneticTheta(parameterH.getMagneticTheta());
-            mdSpy.setIsotropic(parameterH.getIsotropic());
-            mdSpy.setIsomerShift(parameterH.getIsomerShift());
-            mdSpy.setQuadrupole(parameterH.getQuadrupole());
-            mdSpy.setQuadrupoleAlpha(parameterH.getQuadrupoleAlpha());
-            mdSpy.setQuadrupoleBeta(parameterH.getQuadrupoleBeta());
-            mdSpy.setQuadrupoleGamma(parameterH.getQuadrupoleGamma());
-            mdSpy.setQuadrupoleAsymmetry(parameterH.getQuadrupoleAsymmetry());
-            mdSpy.setBroadening(parameterH.getBroadening());
-            mdSpy.setLambMoessbauer(parameterH.getLambMoessbauer());
-            mdSpy.setEspesor(parameterH.getEspesor());
-            mdSpy.setVelocidades(rango.getMinimo(), rango.getMaximo());
+        JButton botonSolapar = new JButton("Solapar espectros");
+        botonSolapar.setToolTipText("Abre una ventana de observación con el espectro de la aleación y el de cada fase");
+        botonSolapar.addActionListener(e -> solapar());
 
-            // Ejecutamos Python fuera del EDT para no congelar la interfaz
-            botonGenerar.setEnabled(false);
-            botonGenerar.setText("Generando...");
-            new SwingWorker<Void, Void>() {
-                @Override
-                protected Void doInBackground() throws Exception {
-                    mdSpy.run(rutaEspectro);
-                    return null;
-                }
+        JButton botonCascada = new JButton("Cascada");
+        botonCascada.addActionListener(e -> cascada());
+        JButton botonMosaico = new JButton("Mosaico");
+        botonMosaico.addActionListener(e -> mosaico());
 
-                @Override
-                protected void done() {
-                    try {
-                        get();
-                        panelEspectro.actualizarDesdeArchivo(rutaEspectro);
-                    } catch (Exception ex) {
-                        Throwable causa = ex instanceof ExecutionException && ex.getCause() != null ? ex.getCause() : ex;
-                        JOptionPane.showMessageDialog(null,
-                            "Error al generar el espectro:\n" + causa.getMessage(),
-                            "Error", JOptionPane.ERROR_MESSAGE);
-                    } finally {
-                        botonGenerar.setEnabled(true);
-                        botonGenerar.setText("Generar espectro");
-                    }
-                }
-            }.execute();
-        });
-        
-        JButton botonInteractivo = new JButton("Interactive");
-        botonInteractivo.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                String material = selectorMaterial.getMaterialSeleccionado();
-                String isotopo = selectorIsotopo.getIsotopoSeleccionado();
+        JToolBar barra = new JToolBar();
+        barra.setFloatable(false);
+        barra.add(botonNueva);
+        barra.add(botonSolapar);
+        barra.addSeparator();
+        barra.add(botonCascada);
+        barra.add(botonMosaico);
 
-                if (material == null || isotopo == null) {
-                    JOptionPane.showMessageDialog(null, "Seleccione material e isótopo primero.");
-                    return;
-                }
-
-                // Se copia el rango ahora: el usuario puede cambiarlo mientras la ventana sigue abierta
-                double velocidadMin = rango.getMinimo();
-                double velocidadMax = rango.getMaximo();
-
-                // Esperamos al proceso fuera del EDT para no congelar la interfaz
-                new SwingWorker<Void, Void>() {
-                    @Override
-                    protected Void doInBackground() throws Exception {
-                        new EjecutarInteractivo().run(material, isotopo, velocidadMin, velocidadMax);
-                        return null;
-                    }
-
-                    @Override
-                    protected void done() {
-                        try {
-                            get();
-                        } catch (Exception ex) {
-                            Throwable causa = ex instanceof ExecutionException && ex.getCause() != null ? ex.getCause() : ex;
-                            JOptionPane.showMessageDialog(null,
-                                "Error en el modo interactivo:\n" + causa.getMessage(),
-                                "Error", JOptionPane.ERROR_MESSAGE);
-                        }
-                    }
-                }.execute();
-            }
-        });
-        
-        // Pone en el selector el isótopo Mössbauer que corresponde al material elegido
-        JButton botonAjustar = new JButton("Ajustar isótopo");
-        botonAjustar.setAlignmentX(JButton.CENTER_ALIGNMENT);
-        botonAjustar.setToolTipText("Selecciona el isótopo Mössbauer que corresponde al material");
-        botonAjustar.addActionListener(e -> {
-            String material = selectorMaterial.getMaterialSeleccionado();
-            if (material == null) {
-                JOptionPane.showMessageDialog(null, "Seleccione un material primero.");
-                return;
-            }
-            if (!selectorMaterial.hayTablaIsotopos()) {
-                JOptionPane.showMessageDialog(null,
-                    "No se encontró " + Configuracion.archivo("MaterialIsotopo.txt") + ".",
-                    "Ajustar isótopo", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            String isotopo = selectorMaterial.getIsotopoDelMaterial(material);
-            if (isotopo == null) {
-                JOptionPane.showMessageDialog(null,
-                    "El material " + material + " no tiene un isótopo Mössbauer en la biblioteca de Nexus.\n"
-                    + "Su espectro no tendrá absorción resonante y los parámetros hiperfinos no tendrán efecto.",
-                    "Ajustar isótopo", JOptionPane.WARNING_MESSAGE);
-            } else if (isotopo.equals(selectorIsotopo.getIsotopoSeleccionado())) {
-                JOptionPane.showMessageDialog(null,
-                    "El isótopo " + isotopo + " ya es el que corresponde a " + material + ".",
-                    "Ajustar isótopo", JOptionPane.INFORMATION_MESSAGE);
-            } else if (!selectorIsotopo.setIsotopoSeleccionado(isotopo)) {
-                JOptionPane.showMessageDialog(null,
-                    "El isótopo " + isotopo + " de " + material + " no está en la lista de isótopos.",
-                    "Ajustar isótopo", JOptionPane.ERROR_MESSAGE);
-            }
-        });
-
-        // Intervalo del eje X: lo usan "Generar espectro" y la ventana interactiva
-        JButton botonRango = new JButton(rango.descripcion());
-        botonRango.setAlignmentX(JButton.CENTER_ALIGNMENT);
-        botonRango.setToolTipText("Cambia el intervalo de velocidades del espectro (también en Interactive)");
-        botonRango.addActionListener(e -> {
-            if (rango.mostrarDialogo(botonRango)) {
-                botonRango.setText(rango.descripcion());
-                // Recalcula el espectro mostrado con el nuevo intervalo (no hace nada si ya se está generando)
-                botonGenerar.doClick();
-            }
-        });
-
-        // Guardado
-        JButton botonGuardar = new JButton("Guardar Datos");
-        botonGuardar.addActionListener(e -> {
-            // Verificar si el archivo fuente existe antes de intentar guardar
-            File archivoOrigen = new File(rutaEspectro);
-            if (!archivoOrigen.exists()) {
-                JOptionPane.showMessageDialog(null, 
-                    "No hay ningún espectro generado para guardar. Por favor genere uno primero.", 
-                    "Archivo no encontrado", JOptionPane.WARNING_MESSAGE);
-                return;
-            }
-
-            // Abrir el selector de archivos
-            JFileChooser fileChooser = new JFileChooser();
-            fileChooser.setDialogTitle("Guardar Espectro Mössbauer");
-            
-            int userSelection = fileChooser.showSaveDialog(null);
-            
-            if (userSelection == JFileChooser.APPROVE_OPTION) {
-                File fileToSave = fileChooser.getSelectedFile();
-                String rutaDestino = fileToSave.getAbsolutePath();
-                
-                // Asegurar que tenga la extensión .txt o .csv
-                if (!rutaDestino.toLowerCase().endsWith(".txt") && !rutaDestino.toLowerCase().endsWith(".csv")) {
-                    rutaDestino += ".txt";
-                    fileToSave = new File(rutaDestino);
-                }
-                
-                try {
-                    // Copiar el archivo generado a la nueva ruta
-                    Files.copy(archivoOrigen.toPath(), fileToSave.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    JOptionPane.showMessageDialog(null, "Espectro guardado exitosamente en:\n" + rutaDestino);
-                } catch (Exception ex) {
-                    JOptionPane.showMessageDialog(null, 
-                        "Ocurrió un error al guardar: " + ex.getMessage(), 
-                        "Error de I/O", JOptionPane.ERROR_MESSAGE);
-                }
-            }
-        });
-
-        // Agrupamos Material e Isótopo a la izquierda
-        JPanel panelMatIso = new JPanel();
-        panelMatIso.setLayout(new BoxLayout(panelMatIso, BoxLayout.Y_AXIS));
-        panelMatIso.add(panelMaterial);
-        panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
-        panelMatIso.add(panelIsotopo);
-        panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
-        panelMatIso.add(botonAjustar);
-        panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
-        panelMatIso.add(botonRango);
-        panelMatIso.add(Box.createRigidArea(new Dimension(0, 10)));
-        // Espesor e inclinación de la muestra: fijos aquí, valen para los dos modos de controles
-        panelMatIso.add(parameterH.crearPanelMuestra());
-        
-        // Panel contenedor de los selectores (Material/Isótopo a la izq, Parámetros a la der)
-        JPanel panelSelectores = new JPanel();
-        panelSelectores.setLayout(new BoxLayout(panelSelectores, BoxLayout.X_AXIS));
-        panelSelectores.add(Box.createRigidArea(new Dimension(10, 0)));
-        panelSelectores.add(panelMatIso);
-        panelSelectores.add(Box.createRigidArea(new Dimension(20, 0)));
-        panelSelectores.add(panelHyperfino);
-        panelSelectores.add(Box.createRigidArea(new Dimension(10, 0)));
-
-        // Envolvemos el botón en un FlowLayout para centrarlo
-        JPanel panelBoton = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        panelBoton.add(botonGenerar);
-        panelBoton.add(botonInteractivo);
-        panelBoton.add(botonGuardar);
-
-        // Agrupamos los selectores y el botón en un único panel inferior
-        JPanel panelInferior = new JPanel(new BorderLayout());
-        panelInferior.add(panelSelectores, BorderLayout.CENTER);
-        panelInferior.add(panelBoton, BorderLayout.SOUTH);
-
-        // Panel principal reestructurado
-        JPanel panelPrincipal = new JPanel(new BorderLayout(10, 10));
-        panelPrincipal.add(panelEspectro, BorderLayout.CENTER); 
-        panelPrincipal.add(panelInferior, BorderLayout.SOUTH);
-
-        JFrame ventana = new JFrame("Simulador de Espectroscopía Mössbauer");
+        ventana.setJMenuBar(crearMenu());
         ventana.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        ventana.add(panelPrincipal);
-        // Tamaño deseado 1000x750, sin pasar del área útil de la pantalla (sin la barra de tareas):
-        // en pantallas pequeñas se encoge el gráfico y los controles quedan visibles
+        ventana.add(barra, BorderLayout.NORTH);
+        ventana.add(escritorio, BorderLayout.CENTER);
+        // Ocupa el área útil de la pantalla (sin la barra de tareas): caben varias ventanas
         Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        int ancho = Math.min(1000, area.width);
-        int alto = Math.min(750, area.height);
-        ventana.setSize(ancho, alto);
-        ventana.setLocation(area.x + (area.width - ancho) / 2, area.y + (area.height - alto) / 2);
+        ventana.setBounds(area);
         ventana.setVisible(true);
+        // La primera ventana de simulación, cuando el escritorio ya tiene su tamaño
+        SwingUtilities.invokeLater(this::nuevaSimulacion);
+    }
+
+    private JMenuBar crearMenu() {
+        JMenu menu = new JMenu("Ventanas");
+        menu.setMnemonic(KeyEvent.VK_V);
+        // La lista de ventanas abiertas se rehace cada vez que se abre el menú
+        menu.addMenuListener(new MenuListener() {
+            @Override public void menuSelected(MenuEvent e) { rellenarMenu(menu); }
+            @Override public void menuDeselected(MenuEvent e) {}
+            @Override public void menuCanceled(MenuEvent e) {}
+        });
+        rellenarMenu(menu);
+        JMenuBar barra = new JMenuBar();
+        barra.add(menu);
+        return barra;
+    }
+
+    private void rellenarMenu(JMenu menu) {
+        menu.removeAll();
+        JMenuItem nueva = new JMenuItem("Nueva simulación");
+        nueva.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK));
+        nueva.addActionListener(e -> nuevaSimulacion());
+        JMenuItem solapar = new JMenuItem("Solapar espectros");
+        solapar.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_L, InputEvent.CTRL_DOWN_MASK));
+        solapar.addActionListener(e -> solapar());
+        JMenuItem cascada = new JMenuItem("Cascada");
+        cascada.addActionListener(e -> cascada());
+        JMenuItem mosaico = new JMenuItem("Mosaico");
+        mosaico.addActionListener(e -> mosaico());
+        menu.add(nueva);
+        menu.add(solapar);
+        menu.addSeparator();
+        menu.add(cascada);
+        menu.add(mosaico);
+
+        JInternalFrame[] abiertas = escritorio.getAllFrames();
+        if (abiertas.length > 0) {
+            menu.addSeparator();
+            for (JInternalFrame f : abiertas) {
+                JMenuItem item = new JMenuItem(f.getTitle(), f.getFrameIcon());
+                item.addActionListener(e -> activar(f));
+                menu.add(item);
+            }
+        }
+    }
+
+    private void nuevaSimulacion() {
+        VentanaSimulacion v = new VentanaSimulacion(++contadorSimulaciones);
+        // La primera ocupa todo el escritorio; las siguientes, en cascada sobre la última
+        if (escritorio.getAllFrames().length == 0) {
+            agregar(v, 0, 0, escritorio.getWidth(), escritorio.getHeight());
+        } else {
+            int n = escritorio.getAllFrames().length % 8;
+            agregar(v, n * DESPLAZAMIENTO_CASCADA, n * DESPLAZAMIENTO_CASCADA,
+                    (int) (escritorio.getWidth() * 0.85), (int) (escritorio.getHeight() * 0.85));
+        }
+    }
+
+    // Fases: el último espectro generado en cada ventana de simulación abierta
+    private void solapar() {
+        List<ParametrosFase> fases = new ArrayList<>();
+        List<String> sinEspectro = new ArrayList<>();
+        for (VentanaSimulacion v : simulaciones()) {
+            if (v.getUltimaFase() != null) fases.add(v.getUltimaFase());
+            else sinEspectro.add("#" + v.getNumero());
+        }
+        if (fases.size() < 2) {
+            JOptionPane.showMessageDialog(ventana,
+                "Para solapar hacen falta al menos dos ventanas de simulación con su espectro generado.\n"
+                + "Abra otra con «Nueva simulación» y pulse «Generar espectro» en cada una.",
+                "Solapar espectros", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        // Una sola muestra en un solo experimento: Nexus solo admite un isótopo resonante
+        Set<String> isotopos = new TreeSet<>();
+        for (ParametrosFase f : fases) isotopos.add(f.isotopo());
+        if (isotopos.size() > 1) {
+            JOptionPane.showMessageDialog(ventana,
+                "Las fases usan isótopos distintos (" + String.join(", ", isotopos) + ").\n"
+                + "El espectro de una aleación se mide con un solo isótopo resonante: genere todas con el mismo.",
+                "Solapar espectros", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (!sinEspectro.isEmpty()) {
+            System.out.println("Solapamiento sin las ventanas sin espectro: " + String.join(", ", sinEspectro));
+        }
+        VentanaSolapamiento s = new VentanaSolapamiento(++contadorSolapamientos, fases);
+        int w = (int) (escritorio.getWidth() * 0.9), h = (int) (escritorio.getHeight() * 0.9);
+        agregar(s, (escritorio.getWidth() - w) / 2, (escritorio.getHeight() - h) / 2, w, h);
+    }
+
+    // Ventanas de simulación abiertas, por número
+    private List<VentanaSimulacion> simulaciones() {
+        List<VentanaSimulacion> lista = new ArrayList<>();
+        for (JInternalFrame f : escritorio.getAllFrames()) {
+            if (f instanceof VentanaSimulacion v) lista.add(v);
+        }
+        lista.sort(Comparator.comparingInt(VentanaSimulacion::getNumero));
+        return lista;
+    }
+
+    private void agregar(JInternalFrame f, int x, int y, int w, int h) {
+        f.setBounds(x, y, Math.max(w, 300), Math.max(h, 200));
+        escritorio.add(f);
+        f.setVisible(true);
+        activar(f);
+    }
+
+    private static void activar(JInternalFrame f) {
+        try {
+            if (f.isIcon()) f.setIcon(false);
+            f.setSelected(true);
+        } catch (PropertyVetoException e) {
+            // la ventana no quiso activarse: se deja como está
+        }
+        f.toFront();
+    }
+
+    // Ventanas que se pueden recolocar (no minimizadas), sin maximizar
+    private List<JInternalFrame> recolocables() {
+        List<JInternalFrame> lista = new ArrayList<>();
+        for (JInternalFrame f : escritorio.getAllFrames()) {
+            if (f.isIcon()) continue;
+            try {
+                f.setMaximum(false);
+            } catch (PropertyVetoException e) {
+                continue;
+            }
+            lista.add(0, f);   // getAllFrames da primero la de delante: se invierte el orden
+        }
+        return lista;
+    }
+
+    private void cascada() {
+        List<JInternalFrame> lista = recolocables();
+        int w = (int) (escritorio.getWidth() * 0.8), h = (int) (escritorio.getHeight() * 0.8);
+        for (int i = 0; i < lista.size(); i++) {
+            int d = (i % 8) * DESPLAZAMIENTO_CASCADA;
+            lista.get(i).setBounds(d, d, w, h);
+            lista.get(i).toFront();
+        }
+    }
+
+    // Rejilla de columnas × filas lo más cuadrada posible
+    private void mosaico() {
+        List<JInternalFrame> lista = recolocables();
+        if (lista.isEmpty()) return;
+        int columnas = (int) Math.ceil(Math.sqrt(lista.size()));
+        int filas = (int) Math.ceil(lista.size() / (double) columnas);
+        int w = escritorio.getWidth() / columnas, h = escritorio.getHeight() / filas;
+        for (int i = 0; i < lista.size(); i++) {
+            lista.get(i).setBounds((i % columnas) * w, (i / columnas) * h, w, h);
+        }
     }
 }

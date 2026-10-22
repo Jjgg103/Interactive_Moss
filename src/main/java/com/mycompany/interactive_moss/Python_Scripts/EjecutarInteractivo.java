@@ -13,14 +13,12 @@ import java.util.List;
 
 public class EjecutarInteractivo {
     // Bloquea hasta que se cierra la ventana interactiva: llamar fuera del EDT
-    // velocidadMin/velocidadMax: intervalo fijo del eje X (mm/s)
-    public void run(String material, String isotopo, double velocidadMin, double velocidadMax)
-            throws IOException, InterruptedException {
+    // argumentos: material, isótopo y opciones de "moss_engine interactivo" (intervalo
+    // de velocidades, modo de controles y valores con que arranca la ventana)
+    public void run(List<String> argumentos) throws IOException, InterruptedException {
         List<String> comando = Configuracion.comandoMotor();
-        // Con "=" para que argparse no tome un valor negativo por una opción
-        comando.addAll(List.of("interactivo", material, isotopo,
-                "--velocidad-min=" + velocidadMin,
-                "--velocidad-max=" + velocidadMax));
+        comando.add("interactivo");
+        comando.addAll(argumentos);
         EjecutarPython.ejecutar(comando);
     }
 }

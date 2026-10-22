@@ -441,6 +441,26 @@ public class ControlesFisicos {
         return isIsotropico() ? 0.0 : FisicaMossbauer.anguloDoblete(getRazonDoblete()) + anguloMuestra;
     }
 
+    // Controles en bruto para la ventana interactiva (moss_engine interactivo --modo=fisico),
+    // que repite los cálculos de esta clase: los campos de texto inválidos pasan su último valor válido
+    public List<String> argumentosInteractivo() {
+        List<String> argumentos = new ArrayList<>(List.of(
+                "--temperatura=" + getTemperatura(),
+                "--campo-externo=" + getCampoExterno(),
+                "--angulo-campo=" + getAnguloCampoExterno(),
+                "--debye=" + debye,
+                "--spin=" + comboSpin.getSelectedItem(),
+                "--temperatura-orden=" + temperaturaOrden,
+                "--campo-saturacion=" + campoSaturacion,
+                "--razon-sextete=" + getRazonSextete(),
+                "--razon-doblete=" + getRazonDoblete(),
+                polvoElegido ? "--polvo" : "--no-polvo"));
+        if (isAntiferro()) {
+            argumentos.add("--antiferro");
+        }
+        return argumentos;
+    }
+
     // true si la transición es 1/2 -> 3/2 (como ⁵⁷Fe) o si no se conocen los spins
     private boolean isTransicionDipolar() {
         double[] iso = isotopo == null ? null : datosIsotopos.get(isotopo);

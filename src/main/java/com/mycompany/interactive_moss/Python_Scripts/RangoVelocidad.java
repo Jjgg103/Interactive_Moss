@@ -8,12 +8,21 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 
 /**
- * Intervalo de velocidades (eje X) del espectro, en mm/s. Lo usan tanto el
- * espectro del panel principal como la ventana interactiva, donde el eje queda fijo.
+ * Intervalo de velocidades (eje X), en mm/s, con un diálogo para cambiarlo. Lo usa la ventana
+ * de solapamiento; las ventanas de simulación tienen su panel «Velocidad» (ControlesVelocidad).
  */
 public class RangoVelocidad {
-    private double minimo = -10.0;
-    private double maximo = 10.0;
+    private double minimo;
+    private double maximo;
+
+    public RangoVelocidad() {
+        this(-10.0, 10.0);
+    }
+
+    public RangoVelocidad(double minimo, double maximo) {
+        this.minimo = minimo;
+        this.maximo = maximo;
+    }
 
     public double getMinimo() { return minimo; }
     public double getMaximo() { return maximo; }

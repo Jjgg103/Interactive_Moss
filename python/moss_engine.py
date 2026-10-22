@@ -6,6 +6,7 @@
 # Subcomandos:
 #   espectro     Calcula un espectro con los parámetros dados y lo guarda en un .txt
 #   interactivo  Abre la ventana interactiva (sliders + ajuste)
+#   solapar      Calcula el espectro de una muestra con varias fases (aleación) y el de cada fase
 #   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt
 #                y DebyeMateriales.txt con lo que ofrece Nexus
 #
@@ -17,64 +18,179 @@ os.environ['LC_NUMERIC'] = 'C'
 os.environ['LANG'] = 'C'
 
 import argparse
-import sys
+
+
+def crear_material(p):
+    """Material de biblioteca con un sitio hiperfino. p: dict con las claves de las opciones
+    de "espectro" (material, campo_magnetico, campo_theta, isotropico, isomer_shift, ...)."""
+    import nexus as nx
+
+    material = nx.Material.Template(getattr(nx.lib.material, p["material"]))
+
+    site = nx.Hyperfine(
+        magnetic_field = p["campo_magnetico"],
+        magnetic_theta = p["campo_theta"],   # grados respecto al haz
+        isotropic = p["isotropico"],
+        isomer = p["isomer_shift"],          # Nota: usa 'isomer', no 'isomer_shift'
+        quadrupole = p["cuadrupolo"],
+        quadrupole_alpha = p["cuadrupolo_alpha"],
+        quadrupole_beta = p["cuadrupolo_beta"],
+        quadrupole_gamma = p["cuadrupolo_gamma"],
+        quadrupole_asymmetry = p["cuadrupolo_asimetria"],
+        broadening = p["ensanchamiento"],
+        weight = 1.0
+    )
+
+    material.hyperfine_sites = [site]
+    # El factor de Lamb-Mössbauer va en el material: en nx.Hyperfine se acepta pero no tiene efecto
+    material.lamb_moessbauer = p["lamb_moessbauer"]
+    return material
+
+
+def calcular_transmision(capas, isotopo, velocities):
+    import numpy as np
+    import nexus as nx
+
+    # nx.Sample existe en Nexus 1.2 y 2.0 (ForwardSample solo en 2.0)
+    sample = nx.Sample(layers = capas)
+
+    beam = nx.Beam(polarization = 0)
+
+    exp = nx.Experiment(beam = beam,
+                        objects = [sample],
+                        isotope = getattr(nx.lib.moessbauer, isotopo))
+
+    moessbauer_spectrum = nx.MoessbauerSpectrum(experiment = exp,
+                                                velocity = velocities,
+                                                id  = "spectrum")
+
+    return np.real(np.array(moessbauer_spectrum.Calculate())).flatten()
+
+
+# Puntos de la rejilla uniforme en la que se calcula con Nexus cuando hay forma de onda, y
+# submuestras por canal para promediar la velocidad que recorre el transductor durante un canal
+REJILLA_ONDA = 8192
+SUBMUESTRAS = 16
+
+
+def velocidades_canales(onda, vmin, vmax, canales):
+    """
+    Velocidad de la fuente en cada canal del multicanal durante un periodo del transductor:
+    matriz canales × submuestras (los canales son intervalos de tiempo iguales).
+    - triangular: aceleración constante; sube de vmin a vmax en medio periodo y vuelve.
+    - sinusoidal: v = -cos(2πt); sube y vuelve, con los canales más juntos cerca de los extremos.
+    - cuadrada:   velocidad constante por pasos; el canal i mide una sola velocidad, de vmin a vmax.
+    """
+    import numpy as np
+
+    centro, amplitud = (vmin + vmax) / 2, (vmax - vmin) / 2
+    if onda == "cuadrada":
+        # Velocidad constante durante cada medida: no hay que promediar dentro del canal
+        return (centro + amplitud * (-1 + (2 * np.arange(canales) + 1) / canales))[:, None]
+    t = (np.arange(canales)[:, None] + (np.arange(SUBMUESTRAS) + 0.5) / SUBMUESTRAS) / canales
+    if onda == "triangular":
+        forma = np.where(t < 0.5, 4 * t - 1, 3 - 4 * t)
+    else:
+        forma = -np.cos(2 * np.pi * t)
+    return centro + amplitud * forma
 
 
 def comando_espectro(args):
     import numpy as np
     import nexus as nx
 
-    material = nx.Material.Template(getattr(nx.lib.material, args.material))
-
     layer = nx.Layer(id = "Layer",
-                     material = material,
+                     material = crear_material(vars(args)),
                      thickness = args.espesor)
 
-    site = nx.Hyperfine(
-        magnetic_field = args.campo_magnetico,
-        magnetic_theta = args.campo_theta,   # grados respecto al haz
-        isotropic = args.isotropico,
-        isomer = args.isomer_shift,          # Nota: usa 'isomer', no 'isomer_shift'
-        quadrupole = args.cuadrupolo,
-        quadrupole_alpha = args.cuadrupolo_alpha,
-        quadrupole_beta = args.cuadrupolo_beta,
-        quadrupole_gamma = args.cuadrupolo_gamma,
-        quadrupole_asymmetry = args.cuadrupolo_asimetria,
-        broadening = args.ensanchamiento,
-        weight = 1.0
-    )
+    if args.onda == "lineal":
+        # Una velocidad por canal, en orden: lo que hacía siempre "Generar espectro"
+        velocities = np.linspace(args.velocidad_min, args.velocidad_max, args.canales)
+        intensity = calcular_transmision([layer], args.isotopo, velocities)
+        datos = np.column_stack((velocities, intensity))
+        np.savetxt(args.salida, datos, fmt='%f', header='Velocidad (mm/s), Intensidad', comments='')
+        print(f"Espectro guardado en {os.path.abspath(args.salida)}")
+        return
 
-    material.hyperfine_sites = [site]
-    # El factor de Lamb-Mössbauer va en el material: en nx.Hyperfine se acepta pero no tiene efecto
-    material.lamb_moessbauer = args.lamb_moessbauer
+    # Nexus solo calcula bien sobre una rejilla de velocidades uniforme y ordenada: se calcula en
+    # una rejilla densa y se interpola a la velocidad de cada submuestra; cada canal es la media
+    # de sus submuestras (las cuentas se acumulan mientras la fuente recorre esas velocidades)
+    rejilla = np.linspace(args.velocidad_min, args.velocidad_max, REJILLA_ONDA)
+    t_rejilla = calcular_transmision([layer], args.isotopo, rejilla)
+    v_sub = velocidades_canales(args.onda, args.velocidad_min, args.velocidad_max, args.canales)
+    v_canal = v_sub.mean(axis=1)
+    i_canal = np.interp(v_sub, rejilla, t_rejilla).mean(axis=1)
 
-    # nx.Sample existe en Nexus 1.2 y 2.0 (ForwardSample solo en 2.0)
-    sample = nx.Sample(layers = [layer])
+    # Plegado: en las ondas que suben y vuelven, el canal i y el N-1-i tienen la misma velocidad
+    # y se suman (aquí, se promedian); en la cuadrada cada canal ya es una velocidad distinta
+    if args.onda == "cuadrada":
+        v_plegada, i_plegada = v_canal, i_canal
+    else:
+        mitad = args.canales // 2
+        v_plegada = (v_canal[:mitad] + v_canal[::-1][:mitad]) / 2
+        i_plegada = (i_canal[:mitad] + i_canal[::-1][:mitad]) / 2
 
-    beam = nx.Beam(polarization = 0)
+    np.savetxt(args.salida, np.column_stack((v_plegada, i_plegada)), fmt='%f',
+               header='Velocidad (mm/s), Intensidad', comments='')
+    print(f"Espectro plegado guardado en {os.path.abspath(args.salida)}")
+    if args.salida_canales:
+        canales = np.arange(1, args.canales + 1)
+        np.savetxt(args.salida_canales, np.column_stack((canales, v_canal, i_canal)), fmt=['%d', '%f', '%f'],
+                   header='Canal, Velocidad (mm/s), Intensidad', comments='')
+        print(f"Espectro por canal guardado en {os.path.abspath(args.salida_canales)}")
 
-    exp = nx.Experiment(beam = beam,
-                        objects = [sample],
-                        isotope = getattr(nx.lib.moessbauer, args.isotopo))
 
-    velocities = np.linspace(args.velocidad_min, args.velocidad_max, args.canales)
+def comando_solapar(args):
+    """
+    Aleación o mezcla de fases: una sola muestra en la que cada fase ocupa una fracción del
+    volumen, es decir, una capa de espesor fracción × espesor total (en transmisión el orden
+    de las capas no importa). Así Nexus tiene en cuenta la saturación y la forma real de las
+    líneas, que una suma de espectros no recoge.
 
-    moessbauer_spectrum = nx.MoessbauerSpectrum(experiment = exp,
-                                                velocity = velocities,
-                                                id  = "spectrum")
+    La entrada es un JSON con isotopo, velocidad_min, velocidad_max, canales, espesor (nm) y
+    fases: lista de dicts con nombre, fraccion (peso relativo) y los parámetros de crear_material.
+    La salida tiene una columna de velocidad y, para el total y para cada fase sola (en su capa),
+    la transmisión y el fondo no resonante (mismo cálculo con f = 0), que sirve para normalizar.
+    """
+    import json
+    import numpy as np
+    import nexus as nx
 
-    intensity = np.real(np.array(moessbauer_spectrum.Calculate())).flatten()
+    with open(args.entrada, encoding="utf-8") as f:
+        datos = json.load(f)
+    fases = datos["fases"]
+    suma = sum(fase["fraccion"] for fase in fases)
+    if not fases or suma <= 0:
+        raise SystemExit("solapar: hace falta al menos una fase con fracción mayor que 0")
+    velocities = np.linspace(datos["velocidad_min"], datos["velocidad_max"], datos["canales"])
 
-    datos = np.column_stack((velocities, intensity))
-    np.savetxt(args.salida, datos, fmt='%f', header='Velocidad (mm/s), Intensidad', comments='')
-    print(f"Espectro guardado en {os.path.abspath(args.salida)}")
+    def capa(fase, resonante):
+        material = crear_material(fase)
+        if not resonante:
+            material.lamb_moessbauer = 0.0   # sin absorción resonante: solo la electrónica
+        return nx.Layer(material = material, thickness = datos["espesor"] * fase["fraccion"] / suma)
+
+    def transmision(grupo, resonante):
+        # Una fase con fracción 0 no está en la muestra: no absorbe nada
+        capas = [capa(fase, resonante) for fase in grupo if fase["fraccion"] > 0]
+        if not capas:
+            return np.ones_like(velocities)
+        return calcular_transmision(capas, datos["isotopo"], velocities)
+
+    columnas = [velocities, transmision(fases, True), transmision(fases, False)]
+    nombres = ["velocidad", "total", "total_fondo"]
+    for i, fase in enumerate(fases, start=1):
+        columnas += [transmision([fase], True), transmision([fase], False)]
+        nombres += [f"fase{i}", f"fase{i}_fondo"]
+        print(f"Fase {i} ({fase['nombre']}) calculada")
+
+    np.savetxt(args.salida, np.column_stack(columnas), fmt='%.10g', header=' '.join(nombres), comments='')
+    print(f"Solapamiento guardado en {os.path.abspath(args.salida)}")
 
 
 def comando_interactivo(args):
-    # InteractiveSpectrum lee material e isótopo de sys.argv y arranca la ventana al importarse
-    sys.argv = [sys.argv[0], args.material, args.isotopo,
-                str(args.velocidad_min), str(args.velocidad_max)]
-    import InteractiveSpectrum  # noqa: F401
+    import InteractiveSpectrum
+    InteractiveSpectrum.iniciar(args)
 
 
 def comando_listar(args):
@@ -160,15 +276,54 @@ def main():
     p.add_argument("--velocidad-min", type=float, default=-10.0)
     p.add_argument("--velocidad-max", type=float, default=10.0)
     p.add_argument("--canales", type=int, default=512)
+    # Forma de onda del transductor (controles físicos). "lineal": una velocidad por canal, sin más
+    p.add_argument("--onda", choices=["lineal", "triangular", "sinusoidal", "cuadrada"], default="lineal")
     p.add_argument("--salida", default="Spectrum.txt")
+    p.add_argument("--salida-canales", help="Con forma de onda: archivo con el espectro por canal (sin plegar)")
     p.set_defaults(func=comando_espectro)
 
+    # La ventana arranca con los valores del último espectro generado en Java y con su modo de controles
     p = sub.add_parser("interactivo", help="Abrir la ventana interactiva")
     p.add_argument("material")
     p.add_argument("isotopo")
     p.add_argument("--velocidad-min", type=float, default=-10.0)
     p.add_argument("--velocidad-max", type=float, default=10.0)
+    p.add_argument("--modo", choices=["nexus", "fisico"], default="nexus")
+    # Comunes a los dos modos. El isomer shift es el de 300 K (en modo físico se le suma el
+    # Doppler de segundo orden); el espesor es el de la muestra, sin la inclinación (nm)
+    p.add_argument("--isomer-shift", type=float, default=0.35)
+    p.add_argument("--cuadrupolo", type=float, default=0.8)
+    p.add_argument("--qs-sigma", type=float, default=0.05)
+    p.add_argument("--cuadrupolo-asimetria", type=float, default=0.0)
+    p.add_argument("--ensanchamiento", type=float, default=1.0)
+    p.add_argument("--espesor", type=float, default=3000)
+    p.add_argument("--angulo-muestra", type=float, default=0.0)
+    # Modo "nexus"
+    p.add_argument("--campo-magnetico", type=float, default=0.0)
+    p.add_argument("--campo-theta", type=float, default=0.0)
+    p.add_argument("--isotropico", action="store_true")
+    p.add_argument("--cuadrupolo-alpha", type=float, default=0.0)
+    p.add_argument("--cuadrupolo-beta", type=float, default=0.0)
+    p.add_argument("--cuadrupolo-gamma", type=float, default=0.0)
+    p.add_argument("--lamb-moessbauer", type=float, default=0.75)
+    # Modo "fisico"
+    p.add_argument("--temperatura", type=float, default=300.0)
+    p.add_argument("--campo-externo", type=float, default=0.0)
+    p.add_argument("--angulo-campo", type=float, default=0.0)
+    p.add_argument("--debye", type=float, default=300.0)
+    p.add_argument("--spin", default="0")
+    p.add_argument("--temperatura-orden", type=float, default=0.0)
+    p.add_argument("--campo-saturacion", type=float, default=0.0)
+    p.add_argument("--antiferro", action="store_true")
+    p.add_argument("--polvo", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--razon-sextete", type=float, default=2.0)
+    p.add_argument("--razon-doblete", type=float, default=1.0)
     p.set_defaults(func=comando_interactivo)
+
+    p = sub.add_parser("solapar", help="Calcular el espectro de una muestra con varias fases")
+    p.add_argument("--entrada", required=True, help="JSON con las fases (lo escribe la interfaz Java)")
+    p.add_argument("--salida", default="Solapamiento.txt")
+    p.set_defaults(func=comando_solapar)
 
     p = sub.add_parser("listar", help="Generar los archivos de datos que lee la interfaz Java")
     p.add_argument("--carpeta", default=".")
@@ -177,6 +332,8 @@ def main():
     args = parser.parse_args()
     if hasattr(args, "velocidad_min") and not args.velocidad_min < args.velocidad_max:
         parser.error("--velocidad-min debe ser menor que --velocidad-max")
+    if getattr(args, "onda", "lineal") in ("triangular", "sinusoidal") and args.canales % 2:
+        parser.error("con onda triangular o sinusoidal el número de canales debe ser par (se pliega)")
     args.func(args)
 
 

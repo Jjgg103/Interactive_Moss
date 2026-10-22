@@ -20,6 +20,9 @@ public class ModificarScript_Py {
     private double espesor = 5000;  // nm
     private double velocidadMin = -10.0;
     private double velocidadMax = 10.0;
+    private int canales = 512;
+    private String onda = "lineal";
+    private String rutaCanales;   // con forma de onda: espectro por canal, sin plegar
 
     // Setters para material e isótopo
     public void setMaterial(String m) { this.material = m; }
@@ -41,6 +44,11 @@ public class ModificarScript_Py {
 
     // Intervalo del eje X (mm/s)
     public void setVelocidades(double min, double max) { this.velocidadMin = min; this.velocidadMax = max; }
+    public void setCanales(int canales) { this.canales = canales; }
+
+    // Forma de onda del transductor ("lineal", "triangular", "sinusoidal" o "cuadrada") y archivo
+    // donde se escribe el espectro por canal; rutaSalida recibe entonces el espectro plegado
+    public void setOnda(String onda, String rutaCanales) { this.onda = onda; this.rutaCanales = rutaCanales; }
 
     // Calcula el espectro con el motor y lo guarda en rutaSalida.
     // Los parámetros se pasan como argumentos: el motor empaquetado no se puede modificar.
@@ -64,7 +72,12 @@ public class ModificarScript_Py {
                 // Con "=" para que argparse no tome un valor negativo por una opción
                 "--velocidad-min=" + velocidadMin,
                 "--velocidad-max=" + velocidadMax,
+                "--canales", Integer.toString(canales),
+                "--onda", onda,
                 "--salida", rutaSalida));
+        if (!onda.equals("lineal") && rutaCanales != null) {
+            comando.addAll(List.of("--salida-canales", rutaCanales));
+        }
         if (isotropic) {
             comando.add("--isotropico");
         }

@@ -12,6 +12,9 @@ public class SpectrumPanel extends JPanel {
     private ArrayList<Double> voltajes;
     private ArrayList<Double> intensidades;
     private double minVoltaje, maxVoltaje, minIntensidad, maxIntensidad;
+    private Color colorLinea = Color.BLUE;
+    private String tituloX = "Velocidad (mm/s)";
+    private String formatoX = "%.2f";
 
     public SpectrumPanel(ArrayList<Double> voltajes, ArrayList<Double> intensidades) {
         this.voltajes = voltajes;
@@ -31,8 +34,26 @@ public class SpectrumPanel extends JPanel {
         setPreferredSize(new Dimension(800, 400));
     }
     
+    // Color de la línea del espectro (el de la ventana de simulación, el mismo que en el solapamiento)
+    public void setColorLinea(Color color) {
+        colorLinea = color;
+        repaint();
+    }
+
+    // Título y formato de las marcas del eje X (p. ej. "Canal" con "%.0f")
+    public void setEjeX(String titulo, String formato) {
+        tituloX = titulo;
+        formatoX = formato;
+        repaint();
+    }
+
     // Dentro de SpectrumPanel, después del constructor
     public void actualizarDesdeArchivo(String ruta) {
+        actualizarDesdeArchivo(ruta, 0, 1);
+    }
+
+    // Lee las columnas columnaX y columnaY (desde 0) de un archivo con una línea de cabecera
+    public void actualizarDesdeArchivo(String ruta, int columnaX, int columnaY) {
         TxT_Reader lector = new TxT_Reader();
         lector.setRuta(ruta);
         ArrayList<String> lineas = lector.ArxiV();
@@ -44,10 +65,10 @@ public class SpectrumPanel extends JPanel {
             String linea = lineas.get(i).trim();
             if (linea.isEmpty()) continue;
                 String[] partes = linea.split("\\s+");
-            if (partes.length >= 2) {
+            if (partes.length > Math.max(columnaX, columnaY)) {
                 try {
-                    voltajes.add(Double.parseDouble(partes[0]));
-                    intensidades.add(Double.parseDouble(partes[1]));
+                    voltajes.add(Double.parseDouble(partes[columnaX]));
+                    intensidades.add(Double.parseDouble(partes[columnaY]));
                 } catch (NumberFormatException e) {
                     System.out.println("Línea ignorada: " + linea);
                 }
@@ -119,7 +140,7 @@ public class SpectrumPanel extends JPanel {
         for (int i = 0; i <= divisionesX; i++) {
             int x = margin + i * (width - 2 * margin) / divisionesX;
             double valor = minVoltaje + i * (maxVoltaje - minVoltaje) / divisionesX;
-            String etiqueta = String.format("%.2f", valor);
+            String etiqueta = String.format(formatoX, valor);
         
             // Pequeña marca en el eje
             g2.drawLine(x, height - margin - 3, x, height - margin + 3);
@@ -145,7 +166,8 @@ public class SpectrumPanel extends JPanel {
         }
 
         // ----- Dibujar línea del espectro -----
-        g2.setColor(Color.BLUE);
+        g2.setColor(colorLinea);
+        g2.setStroke(new BasicStroke(1.5f));
         for (int i = 0; i < voltajes.size() - 1; i++) {
             int x1 = margin + (int) ((voltajes.get(i) - minVoltaje) * escalaX);
             int y1 = height - margin - (int) ((intensidades.get(i) - minIntensidad) * escalaY);
@@ -153,12 +175,12 @@ public class SpectrumPanel extends JPanel {
             int y2 = height - margin - (int) ((intensidades.get(i + 1) - minIntensidad) * escalaY);
             g2.drawLine(x1, y1, x2, y2);
         }
+        g2.setStroke(new BasicStroke(1f));
 
         // ----- Títulos de los ejes -----
         g2.setColor(Color.BLACK);
         
         // Eje X: Centrado dinámicamente respecto al espacio del gráfico
-        String tituloX = "Velocidad (mm/s)";
         int anchoTituloX = fm.stringWidth(tituloX);
         g2.drawString(tituloX, margin + (width - 2 * margin) / 2 - anchoTituloX / 2, height - 15);
     

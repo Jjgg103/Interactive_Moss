@@ -25,6 +25,8 @@ public class HyperfineParameter {
     private final ControlesFisicos fisicos = new ControlesFisicos();
     // Espesor e inclinación de la muestra: comunes a los dos modos (su panel va en la columna izquierda)
     private final ControlesMuestra muestra = new ControlesMuestra();
+    // Eje X: intervalo y canales (Nexus) o transductor con su forma de onda (físicos)
+    private final ControlesVelocidad velocidad = new ControlesVelocidad();
     private boolean modoFisico = false;
     private JPanel zonaModo;
     private JPanel panelNexus;
@@ -123,6 +125,13 @@ public class HyperfineParameter {
         return panel;
     }
 
+    // Panel «Velocidad», que cambia con el modo de controles (va en la columna izquierda)
+    public JPanel crearPanelVelocidad() {
+        JPanel panel = velocidad.crearPanel();
+        velocidad.setModoFisico(modoFisico);
+        return panel;
+    }
+
     // Ángulo entre el campo y la muestra: el campo es el externo en modo físico y el de Nexus en el otro
     private void actualizarAnguloCampo() {
         if (sliderMagneticTheta == null) return;  // el panel aún no existe
@@ -168,10 +177,56 @@ public class HyperfineParameter {
         btnAreas.setVisible(modoFisico);
         panelAngulosCuadrupolo.setVisible(!modoFisico);
         checkPanel.setVisible(!modoFisico);
+        velocidad.setModoFisico(modoFisico);
         actualizarAnguloCampo();
         zonaModo.revalidate();
         zonaModo.repaint();
     }
+
+    /**
+     * Argumentos con que arranca la ventana interactiva (moss_engine interactivo): el modo de
+     * controles actual y sus valores en bruto. En modo físico la ventana hace los mismos cálculos
+     * que ControlesFisicos, así que el isomer shift va sin el Doppler de segundo orden y el espesor
+     * sin la inclinación. QS Sigma a 0: un solo sitio, como en "Generar espectro".
+     */
+    public List<String> argumentosInteractivo() {
+        List<String> argumentos = new ArrayList<>(List.of(
+                "--modo=" + (modoFisico ? "fisico" : "nexus"),
+                "--isomer-shift=" + sliderIsomerShift.getValue() / 100.0,
+                "--cuadrupolo=" + getQuadrupole(),
+                "--qs-sigma=0",
+                "--cuadrupolo-asimetria=" + getQuadrupoleAsymmetry(),
+                "--ensanchamiento=" + getBroadening(),
+                "--espesor=" + muestra.getEspesorNm(),
+                "--angulo-muestra=" + muestra.getAngulo()));
+        if (modoFisico) {
+            argumentos.addAll(fisicos.argumentosInteractivo());
+        } else {
+            argumentos.addAll(List.of(
+                    "--campo-magnetico=" + getMagneticField(),
+                    "--campo-theta=" + getMagneticTheta(),
+                    "--cuadrupolo-alpha=" + getQuadrupoleAlpha(),
+                    "--cuadrupolo-beta=" + getQuadrupoleBeta(),
+                    "--cuadrupolo-gamma=" + getQuadrupoleGamma(),
+                    "--lamb-moessbauer=" + getLambMoessbauer()));
+            if (getIsotropic()) {
+                argumentos.add("--isotropico");
+            }
+        }
+        return argumentos;
+    }
+
+    // Modo de controles para la leyenda del solapamiento: "Nexus" o "Físico, 300 K"
+    public String descripcionModo() {
+        return modoFisico ? String.format("Físico, %.0f K", fisicos.getTemperatura()) : "Nexus";
+    }
+
+    // Eje X del espectro (del panel «Velocidad»)
+    public double getVelocidadMin() { return velocidad.getVelocidadMin(); }
+    public double getVelocidadMax() { return velocidad.getVelocidadMax(); }
+    public int getCanales() { return velocidad.getCanales(); }
+    public String getOnda() { return velocidad.getOnda(); }
+    public String descripcionVelocidad() { return velocidad.descripcion(); }
 
     // Material e isótopo elegidos: los controles físicos los necesitan para sus cálculos
     public void setMaterial(String material) { fisicos.setMaterial(material); }
