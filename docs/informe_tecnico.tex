@@ -51,7 +51,11 @@ fuente con un transductor de onda triangular, sinusoidal o cuadrada, y el espect
 una muestra con varias fases. Resume además el estado del
 código, los problemas encontrados en la revisión y las mejoras introducidas con
 su verificación, y mide el rendimiento del programa: cuánto tarda cada acción,
-qué parte del tiempo se va en cada etapa y cuánta memoria usa. El trabajo previo
+qué parte del tiempo se va en cada etapa y cuánta memoria usa. Describe también el análisis
+de espectros experimentales: la calibración de velocidad, la descripción del espectro en
+componentes, su comparación estadística con una biblioteca de materiales (revisada con el
+Mössbauer Mineral Handbook), el refinamiento con Nexus que da la fracción de cada fase y la
+extensión a otros isótopos. El trabajo previo
 a la revisión se describe a partir del estado del código, porque el proyecto no
 tenía control de versiones hasta entonces.
 \end{abstract}
@@ -74,9 +78,14 @@ Lamb-Mössbauer). Tiene tres componentes:
     \emph{Generar espectro}, \emph{Interactive}, \emph{Guardar Datos} y
     \emph{Ajustar isótopo}. \emph{Solapar espectros} abre una \emph{ventana de
     solapamiento} con el espectro de la muestra formada por todas las fases.
+  \item[Espectros experimentales.] \emph{Cargar espectro} (Ctrl+O) abre un espectro medido en
+    otra ventana del escritorio, con un panel de datos experimentales y los botones
+    \emph{Verificar}, \emph{Refinar con Nexus} y \emph{Comparar con Nexus}
+    (sección~\ref{sec:analisis}).
   \item[Motor Python (\archivo{moss\_engine.py}).] Programa de línea de comandos
-    con cuatro subcomandos: \texttt{espectro}, \texttt{solapar}, \texttt{interactivo} y
-    \texttt{listar}. Java lo lanza como proceso externo.
+    con siete subcomandos: \texttt{espectro}, \texttt{solapar}, \texttt{interactivo},
+    \texttt{listar}, \texttt{verificar}, \texttt{refinar} y \texttt{comparar}. Java lo lanza
+    como proceso externo.
   \item[Nexus.] Biblioteca de física nuclear resonante desarrollada en DESY~\cite{nexus}:
     un núcleo en C++ expuesto a Python mediante SWIG~\cite{swig}. Calcula los espectros y los ajustes.
 \end{description}
@@ -550,6 +559,273 @@ Las fórmulas de Debye implementadas en Java se compararon con las de
 \texttt{nexus.theory} (sección~\ref{sec:verificacion}).
 
 %======================================================================
+\section{Análisis de espectros experimentales}
+\label{sec:analisis}
+
+Además de simular, el programa analiza espectros medidos. Un archivo de texto se carga en su
+propia ventana del escritorio; el botón \emph{Verificar} responde a la pregunta «¿con qué
+materiales de la biblioteca se puede explicar este espectro, y con cuánta seguridad?», y los
+botones \emph{Refinar con Nexus} y \emph{Comparar con Nexus} ajustan los candidatos con el
+cálculo completo y dan la fracción de cada fase. Esta sección explica cómo, y por qué de esa
+manera.
+
+\paragraph{Por qué no buscar a fuerza bruta.} Recorrer cada material de la biblioteca de Nexus y
+cada combinación de parámetros hiperfinos con el cálculo completo sería inabarcable: los
+parámetros son continuos (IS, QS, campo, espesor, ángulos) y cada cálculo arranca el motor.
+La solución adoptada se parece a la de la difracción de rayos X: primero se \emph{describe}
+el espectro con un modelo rápido (una lista de componentes con sus parámetros hiperfinos) y
+después se \emph{compara} esa descripción con unas «huellas» de los materiales conocidos. Nexus
+solo entra al final, para los pocos candidatos que quedan.
+
+\subsection{Del archivo al espectro en velocidad}
+\label{sec:calibracion}
+
+Un espectro puede llegar con dos columnas (velocidad y cuentas o transmisión) o con una sola:
+las cuentas de cada canal del multicanal, sin velocidad, como los que guarda un equipo con
+onda triangular. Para pasar de canal a velocidad hace falta una \emph{calibración}, que el
+usuario elige en el panel «Datos experimentales»:
+
+\begin{itemize}
+  \item \textbf{Espectro de $\alpha$-Fe} medido con el mismo transductor (recomendada). En
+    cada mitad de la onda se ajusta el perfil completo del sextete del hierro, cuyas líneas
+    están por definición en $\pm5.3123$, $\pm3.0760$ y $\pm0.8397$\,mm/s (IS = 0, $B$ = 33.0\,T),
+    con la velocidad como función del canal: $v = a\,i + b$, más un término
+    $c\,(i - i_0)^2$ si el criterio BIC lo justifica. Ese término recoge la \emph{no
+    linealidad} del transductor. En el equipo de los espectros de prueba vale hasta
+    0.13\,mm/s, y corregirla cambia el IS de la $\beta$-hematina de 0.271 a 0.253\,mm/s.
+    La primera mitad se toma como la rama que sube, igual que en Recoil: el espectro del
+    $\alpha$-Fe es simétrico y no dice el sentido.
+  \item \textbf{Archivo \archivo{.cal} de Recoil}: las dos rectas de calibración de cada mitad.
+    Recoil~\cite{recoil} guarda además una corrección por spline cuyos coeficientes no están en el
+    archivo, así que no se aplica (el programa lo avisa).
+  \item \textbf{Velocidad máxima} de la onda triangular, si no hay calibración. El punto de
+    plegado (el canal de la velocidad máxima) se da o se busca: el que hace más parecidas
+    las dos mitades del espectro.
+\end{itemize}
+
+Después se \emph{pliega}: las cuentas de la rama que baja se interpolan en las velocidades de la
+que sube y se suman. Con cuentas, la incertidumbre de cada punto es la de Poisson,
+$\sigma = \sqrt{N}$; con una transmisión ya normalizada, se estima del ruido entre puntos
+vecinos.
+
+\subsection{Descripción del espectro: componentes}
+\label{sec:descomposicion}
+
+\paragraph{El modelo rápido.} En la aproximación de absorbente delgado la transmisión es
+\begin{equation}
+  T(v) = B_0\,(1 + p\,v)\Bigl[1 - \sum_k h_k \sum_j r_{kj}\,L(v - x_{kj};\Gamma_k)\Bigr],
+\end{equation}
+con una línea base $B_0$ de pendiente $p$ y, para cada componente $k$, líneas
+lorentzianas $L$ de anchura $\Gamma_k$ en las posiciones $x_{kj}$ y con las intensidades
+relativas $r_{kj}$ que fija su tipo:
+
+\begin{description}
+  \item[Singlete:] una línea en el IS.
+  \item[Doblete:] dos líneas en IS $\pm$ QS/2. Su razón de intensidades puede ser distinta de 1
+    (textura, efecto Goldanskii-Karyagin).
+  \item[Sextete:] seis líneas en IS $+\;c_j B \pm \varepsilon$, con $c_j$ la velocidad de cada
+    línea por tesla, el desplazamiento cuadrupolar $+\varepsilon$ en las líneas 1 y 6 y
+    $-\varepsilon$ en las 2 a 5 (se informa $2\varepsilon$), e intensidades $3:x:1:1:x:3$
+    ($x = 2$ en un polvo).
+  \item[Con distribución:] doblete o sextete con una distribución gaussiana del QS o del campo,
+    típica de muestras desordenadas o de partículas pequeñas. Cada línea es entonces un perfil
+    de Voigt cuya parte gaussiana es proporcional a lo que la línea se separa del centro: en el
+    sextete, $\sigma_j = |c_j|\,\sigma_B$, así que las líneas exteriores se ensanchan más que las
+    interiores. Las \emph{áreas} siguen en $3:x:1$; las alturas, no.
+\end{description}
+
+Evaluar este modelo cuesta microsegundos. Comprobado contra Nexus: un sextete de hematita con
+una distribución de campo de $\sigma_B = 2$\,T calculada por Nexus se recupera como
+$2.02\pm0.03$\,T, con un solo componente.
+
+\paragraph{Cuántos componentes.} El número se decide con el criterio de información bayesiano
+(BIC)~\cite{schwarz}, $\mathrm{BIC} = \chi^2 + k\ln n$ con $k$ parámetros y $n$ puntos: un componente
+nuevo se acepta solo si baja el BIC en al menos 10, y la búsqueda se detiene antes si el
+$\chi^2$ reducido ya es compatible con ruido puro (a menos de tres desviaciones de 1). La
+búsqueda es \emph{en haz}: en cada paso se amplían los tres mejores modelos del anterior, no
+solo el mejor, porque el primer componente puede mezclar líneas de dos fases (un sextete que usa
+las de un doblete) y desde ahí no se recupera. Los puntos de partida de cada componente nuevo
+salen de los mínimos del residuo, y de ellos solo se ajustan los doce que más prometen: su
+profundidad óptima, con los demás parámetros en el valor inicial, sale de una fórmula cerrada
+(mínimos cuadrados lineales) y dice cuánto bajaría el $\chi^2$.
+
+\paragraph{Ambigüedades.} Dos casos merecen tratamiento propio:
+\begin{itemize}
+  \item \textbf{Dobletes cruzados.} Las cuatro líneas de dos dobletes se pueden emparejar de tres
+    maneras, y si la asimetría es libre todas ajustan igual de bien. El programa prueba las
+    tres y desempata con un término a priori débil de simetría,
+    $(\ln r / 0.5)^2$ por doblete: en un polvo los dobletes son simétricos. Una mezcla simulada de
+    SnO$_2$ y SnO salía con dos dobletes cruzados muy asimétricos; ahora sale con los dos
+    correctos y los cruzados como alternativas.
+  \item \textbf{Alternativas.} Las descomposiciones distintas cuyo BIC queda a menos de 10 del
+    mejor se muestran también: los datos no permiten elegir entre ellas.
+\end{itemize}
+
+\paragraph{Incertidumbres.} La desviación típica de cada parámetro sale de la matriz de
+covarianza $(J^\mathsf{T} J)^{-1}$ en la solución, escalada por el $\chi^2$ reducido si este es
+mayor que 1. Tienen consecuencias visibles. En el espectro de calibración, por ejemplo, las
+líneas 1 y 6 del $\alpha$-Fe quedan fuera del intervalo medido ($\pm4.6$\,mm/s). Con solo las
+líneas 2 a 5, el IS y el $2\varepsilon$ no se pueden separar, y el programa da IS
+$= -0.01\pm0.07$\,mm/s en lugar de una precisión que no tiene.
+
+\subsection{Comparación con la biblioteca}
+\label{sec:hipotesis}
+
+\paragraph{Hipótesis.} Una hipótesis es un conjunto de materiales de la biblioteca con cada uno
+de sus sitios asignado a un componente distinto de tipo compatible. Para cada una se calcula
+\begin{equation}
+  \chi^2 = \sum_\text{parámetros} \frac{(k\,o + \delta\,[\text{IS}] - r)^2}{k^2\sigma_o^2 + \sigma_h^2},
+\end{equation}
+donde $o$ es el valor medido con su incertidumbre $\sigma_o$, $r$ el de la huella con la suya
+$\sigma_h$, $k$ la escala de velocidad y $\delta$ el desplazamiento de la referencia del IS (que
+solo afecta al IS). Si $k$ o $\delta$ no se conocen, se ajustan: el problema es lineal en ellos y
+se resuelve por mínimos cuadrados ponderados en un instante. La hipótesis vale si la
+probabilidad de la prueba $\chi^2$ con sus grados de libertad (parámetros comparados menos
+ajustados) es al menos del 5\,\%. Los materiales con varios sitios añaden la razón de áreas
+entre ellos. Las hipótesis válidas se ordenan: primero las que explican más componentes y luego
+las más probables.
+
+\paragraph{Lo que no se conoce, libre.} Cada dato experimental del panel se puede marcar como
+libre: el punto de plegado, la referencia del IS, la escala de velocidad (exacta, aproximada o
+desconocida), la temperatura de la medida, la anchura mínima de las líneas y la pendiente de
+la línea base. Cuantos más quedan libres, menos grados de libertad quedan para confirmar algo,
+y el veredicto lo dice: confianza \emph{alta} con todo conocido, \emph{media} o \emph{baja} con algo
+libre e \emph{indeterminada} cuando lo ajustado consume toda la información. Por ejemplo, un
+doblete solo da IS y QS, y con $k$ y $\delta$ libres cualquier doblete de la biblioteca encaja. La
+escala de velocidad no se puede dejar libre sin más: $B$, QS e IS escalan con ella. Sin
+calibración, el espectro del $\alpha$-Fe deja empatados $\alpha$-Fe, hematita y permalloy, cada
+uno con su $k$. Basta la fórmula «Fe» para quedarse con el $\alpha$-Fe, y entonces el programa
+deduce la velocidad máxima real del equipo: $0.471 \times 10 = 4.71$\,mm/s.
+
+\paragraph{Fórmula química.} Si se da, se descartan los materiales con elementos que la muestra
+no tiene. Es información independiente del espectro y, sin calibración, la más útil.
+
+\paragraph{Temperatura.} Las huellas se pasan a la temperatura de la medida. El IS cambia con el
+Doppler de segundo orden en el modelo de Debye (sección~\ref{sec:fisica}). El campo cambia con la
+imanación de campo medio o, si la huella lo indica, con la fórmula de Kuz'min~\cite{kuzmin}
+\begin{equation}
+  m(t) = \bigl[1 - s\,t^{3/2} - (1 - s)\,t^p\bigr]^{1/3}, \qquad t = T/T_c,
+\end{equation}
+que añade el término $t^{3/2}$ de las ondas de espín (ley de Bloch) y describe mejor la bajada a
+baja temperatura. Una huella deja de valer fuera de su intervalo de validez (la hematita por
+debajo de la transición de Morin tiene la suya, con $2\varepsilon$ de signo contrario) o por
+encima de la temperatura de orden. La temperatura también puede quedar libre: se busca la que
+mejor explica el espectro con cada candidato. Con el espectro de calibración sale $\alpha$-Fe a
+301\,K, y como segundo candidato hematita a 768\,K, donde su campo baja a unos 33\,T.
+
+\subsection{Refinamiento y comparación con Nexus}
+\label{sec:refinamiento}
+
+El modelo rápido no da la cantidad de cada fase: el área de un componente depende de su factor
+de Lamb-Mössbauer y de la saturación. El refinamiento toma un candidato y lo ajusta con Nexus,
+con una capa por material: la de la biblioteca de Nexus o, si no está, una construida con la
+fórmula y la densidad de la huella. Los componentes sin identificar van en capas aparte, una
+por componente. El punto de partida es el del ajuste rápido. La textura (asimetría del doblete,
+razón A2/A3 del sextete) pasa a Nexus como orientación fija, con las fórmulas de las áreas de
+los picos (sección~\ref{sec:fisica}). Las distribuciones pasan como distribuciones gaussianas de
+Nexus. La fracción del elemento en cada fase sale del espesor de su capa, con su densidad de
+núcleos resonantes y su abundancia.
+
+En una mezcla simulada de 1500\,nm de $\alpha$-Fe y 3000\,nm de hematita, el refinamiento da un
+51.7 $\pm$ 0.3\,\% del hierro en el $\alpha$-Fe (el valor real es 51.7\,\%) y espesores de
+$1500 \pm 10$ y $3002 \pm 24$\,nm. En una de SnO$_2$ y SnO con la misma cantidad de estaño, las
+\emph{áreas} del ajuste rápido dan 68\,\% y 32\,\%, porque el SnO tiene un factor $f$ mucho menor
+(0.27 frente a 0.63). El refinamiento da 49.2 $\pm$ 0.2\,\% (real: 49.1\,\%).
+
+\emph{Comparar con Nexus} refina los tres candidatos más probables y los ordena. Primero van los
+que explican más componentes: un candidato parcial deja el resto en capas sin identificar con
+parámetros libres y ajustaría igual de bien. Entre los que explican lo mismo decide
+\begin{equation}
+  \mathrm{BIC} = \chi^2_\text{datos} + \chi^2_\text{huellas} + k\ln n,
+\end{equation}
+donde $\chi^2_\text{huellas}$ mide cuánto se alejan los parámetros refinados de sus huellas. Sin
+ese término, el refinamiento movería los parámetros libremente y cualquier material acabaría
+ajustando igual. La probabilidad relativa de cada candidato es $e^{-\Delta\mathrm{BIC}/2}$,
+normalizada. En la mezcla de $\alpha$-Fe y hematita, el candidato correcto queda con el 98\,\%
+frente a hematita y permalloy.
+
+\subsection{Otros isótopos}
+\label{sec:isotopos}
+
+Los isótopos con transición $1/2 \rightarrow 3/2$ ($^{57}$Fe, $^{119}$Sn, $^{125}$Te,
+$^{169}$Tm\ldots) tienen un sextete con la misma estructura; solo cambian las posiciones de las
+líneas. Cada transición $m_g \rightarrow m_e$ (con $\Delta m = 0, \pm1$) está en
+\begin{equation}
+  v = \frac{c\,\mu_N B}{E_\gamma}\,(g_g\,m_g - g_e\,m_e),
+\end{equation}
+con los factores $g$ del estado fundamental y del excitado, que da Nexus. Con esta fórmula, las
+posiciones del $\alpha$-Fe salen con un 0.14\,\% de diferencia de las de calibración (para el
+$^{57}$Fe se usan estas últimas). Un sextete de $^{119}$Sn calculado con Nexus con $B = 10$\,T se
+recupera con 9.997\,T. La anchura natural de la línea, la masa y los límites físicos también son
+los de cada isótopo. La biblioteca tiene huellas de $^{57}$Fe y $^{119}$Sn (respecto a
+CaSnO$_3$; las de los óxidos de estaño, de Jumas~\cite{jumas}). Los isótopos con otros espines (Eu151, Sb121\ldots) no se analizan todavía: con
+campo tienen de 8 a 18 líneas, y su interacción cuadrupolar exige diagonalizar el hamiltoniano.
+
+\subsection{La biblioteca de huellas y el Mössbauer Mineral Handbook}
+\label{sec:handbook}
+
+Cada huella da, para cada sitio del material, el tipo y sus parámetros con incertidumbre, el
+peso del sitio, la temperatura de referencia, el intervalo de validez, la fórmula y, si hace
+falta, la densidad. Los valores se revisaron con el Data Index del \emph{Mössbauer Mineral
+Handbook}~\cite{stevens}, que recoge cada conjunto de datos publicado con su referencia del IS y
+su temperatura (ambiente, 77\,K o 4.2\,K). Para cada mineral se tomó la mediana de los datos, con
+el IS pasado al $\alpha$-Fe con la tabla 5.1 de Greenwood~\cite{greenwood}. La incertidumbre de
+la huella refleja la dispersión entre muestras (rango intercuartílico / 1.35), no solo el error
+de cada medida. La tabla~\ref{tab:handbook} resume los cambios.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Huella & Antes & Manual (y Greenwood) $\rightarrow$ ahora \\
+\midrule
+Hematita & IS 0.37, $B$ 51.7(4)\,T & IS 0.380 y $B$ mediana 51.1\,T ($n = 109$; Greenwood 51.5)
+  $\rightarrow$ 0.38(2), 51.4(6)\,T \\
+Hematita bajo Morin & $B$ 54.2(5)\,T a 4.2\,K & 52.9--53.8\,T a 4.2\,K; Greenwood 54.4\,T a 0\,K
+  $\rightarrow$ 53.8(6)\,T \\
+Magnetita & IS con $\sigma = 0.03$ & A: 0.275 / 49.09\,T; B: 0.671 / 46.00\,T; dispersión del IS
+  $\approx 0.06$ $\rightarrow$ $\sigma$ 0.04--0.05 \\
+Permalloy & sin verificar & por analogía con la awaruita (Ni$_3$Fe): IS 0.01--0.04, $B$ 27.7--31.7\,T
+  $\rightarrow$ 0.02(3), 29.2(16)\,T \\
+SnO$_2$ & QS 0.50(5) & QS 0.40--0.81 (sintéticas 0.50--0.56) $\rightarrow$ 0.55(10) \\
+$\beta$-Sn & IS 2.55(10), sin verificar & 2.48 $\pm$ 0.03 $\rightarrow$ 2.48(5) \\
+Maghemita, goethita & no estaban & añadidas (goethita a 4.2\,K: a temperatura ambiente su campo
+  varía mucho entre muestras) \\
+\bottomrule
+\end{tabularx}
+\caption{Revisión de la biblioteca con el Mössbauer Mineral Handbook. El $\alpha$-Fe
+($B$ 33.1\,T), el acero inoxidable ($-0.09$, Greenwood) y las referencias de las fuentes (Pd
+$+0.185$, Cu $+0.226$) coinciden.}
+\label{tab:handbook}
+\end{table}
+
+El manual sirvió también para poner a prueba los modelos de temperatura con los datos a 77\,K y
+4.2\,K (tabla~\ref{tab:temperatura}). El del IS (Debye) coincide: para el $\alpha$-Fe predice
+$+0.109$\,mm/s a 4.2\,K y el manual da $+0.110$. El de campo medio, en cambio, se queda corto en el
+$\alpha$-Fe: 33.27\,T a 4.2\,K frente a 33.9\,T. Por eso esa huella usa la fórmula de Kuz'min con los
+parámetros del hierro ($s = 0.35$, $p = 4$), que da 33.65\,T. Con la goethita, en cambio, el
+campo medio funciona mejor, y se mantiene.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Material & Magnitud & Manual & Modelo del programa & Campo medio \\
+\midrule
+$\alpha$-Fe, 4.2\,K & IS (mm/s) & $+0.110$ & $+0.109$ (Debye) & \\
+$\alpha$-Fe, 4.2\,K & $B$ (T) & 33.9 & 33.65 (Kuz'min) & 33.27 \\
+Hematita, 77\,K & IS (mm/s) & 0.473 & 0.495 & \\
+Goethita, 295\,K & $B$ (T) & 36 (muy variable) & 34.9 (desde 4.2\,K) & 34.9 \\
+Maghemita, 77\,K & IS (mm/s) & 0.425 & 0.439 & \\
+\bottomrule
+\end{tabular}
+\caption{Modelos de temperatura frente a los datos del manual.}
+\label{tab:temperatura}
+\end{table}
+
+%======================================================================
 \section{Estado previo a la revisión}
 
 Antes de la revisión, el proyecto ya tenía estas características (según el código):
@@ -705,6 +981,17 @@ de la muestra. En modo físico tiene los mismos controles que Java (temperatura,
 y su ángulo, A2/A3, A+/A$-$, «Polvo» y las propiedades del cristal) y repite sus cálculos en
 Python.
 
+\paragraph{Espectros experimentales.} \emph{Cargar espectro} abre un archivo de texto (una
+columna de cuentas por canal o dos de velocidad e intensidad) en su propia ventana. A la
+izquierda, el panel «Datos experimentales»: isótopo, calibración, referencia del IS, anchura
+mínima, pendiente de la línea base, temperatura de la medida y fórmula química, cada dato con
+su casilla «libre». \emph{Verificar} muestra el ajuste con cada componente en su color, el
+veredicto con su confianza, la tabla de candidatos (con la escala, la referencia y la
+temperatura ajustadas) y la de componentes con sus incertidumbres, y permite ver las
+descomposiciones alternativas. \emph{Añadir a la biblioteca} guarda lo que no se identificó
+como un material nuevo. \emph{Refinar con Nexus} y \emph{Comparar con Nexus} abren el resultado
+del ajuste completo en otra ventana. Todo se explica en la sección~\ref{sec:analisis}.
+
 \subsection{Organización del proyecto}
 \begin{itemize}
   \item Repositorio git con \archivo{.gitignore} (excluye \archivo{build/},
@@ -732,6 +1019,17 @@ Commit & Descripción \\
 \commit{b73f2a4} & Áreas de picos, ángulo del campo y panel «Muestra» \\
 \commit{f29a0a3} & Documentación de las áreas de picos y del panel «Muestra» \\
 \commit{934ca28} & Ventanas de simulación, solapamiento de fases y panel «Velocidad» \\
+\commit{982f842} & Documentación de las ventanas, el solapamiento y la velocidad \\
+\commit{dea395f} & Cargar espectros desde archivos de texto \\
+\commit{ef14e3c} & Verificación de espectros de $^{57}$Fe \\
+\commit{d581df3} & Calibración propia, incertidumbres y panel de datos experimentales \\
+\commit{2bb2f1d} & Escala de velocidad libre, fórmula química y orden de candidatos \\
+\commit{d249096} & Huellas con incertidumbre, temperatura y razón de áreas \\
+\commit{cc3c3cb} & Componentes con distribución \\
+\commit{3a92bcf} & Refinamiento con Nexus y fracción de cada fase \\
+\commit{bae6a0e} & Otros isótopos ($^{119}$Sn y los de transición $1/2 \rightarrow 3/2$) \\
+\commit{e67e12a} & Comparación de candidatos con Nexus \\
+\commit{74dce87} & Biblioteca revisada con el Mössbauer Mineral Handbook \\
 \bottomrule
 \end{tabular}
 \caption{Commits de la revisión, en orden.}
@@ -787,6 +1085,22 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
     cambiar el orden de las fases no cambia el total.
   \item \textbf{Ventana interactiva}: arranca en los dos modos con los valores que recibe de
     la línea de comandos (en modo físico, con 77\,K y las propiedades del hierro).
+  \item \textbf{Análisis de espectros: pruebas automáticas.} \texttt{python -m pytest
+    python/tests} ejecuta 39 pruebas en unos 40\,s. Comprueban la calibración (con una no
+    linealidad simulada), el plegado, las incertidumbres (el valor real dentro de $3\sigma$), la
+    referencia, la escala y la temperatura libres, el filtro por fórmula, la razón de áreas, las
+    distribuciones, los isótopos, el refinamiento y la comparación. Los espectros de prueba se
+    calculan con Nexus, independiente del modelo rápido: hematita, magnetita, $\alpha$-Fe con
+    hematita, acero, un doblete desconocido, mezclas, SnO$_2$, SnO y un sextete de $^{119}$Sn. Se
+    comprobó además que una prueba falla cuando se rompe lo que vigila (la de la calibración,
+    al quitar la corrección de no linealidad).
+  \item \textbf{Espectros reales} (con \texttt{MOSS\_ESPECTROS} apuntando a su carpeta): el
+    $\alpha$-Fe de calibración se identifica, calibrado consigo mismo, con confianza alta; sin
+    calibración, sigue siéndolo con la escala ajustada. Las $\beta$-hematinas no coinciden con
+    nada de la biblioteca, como corresponde, y su doblete estrecho sale en IS 0.25, QS 0.74.
+  \item \textbf{Interfaz}: ventana del espectro cargado, panel de datos experimentales,
+    tabla de candidatos, refinamiento y comparación, en \texttt{xvfb} con espectros reales y
+    simulados.
 \end{itemize}
 
 %======================================================================
@@ -840,6 +1154,10 @@ Mover un slider en \emph{Interactive} & $\approx 75$\,ms & Redibujar la figura
   Ceres Solver~\cite{ceres}) para 4 parámetros. \\
 Mover un control físico & 0.1\,ms & Fórmulas de Debye y Brillouin en Java. \\
 \texttt{listar} (al preparar la instalación) & 0.71\,s & Casi todo, cargar Nexus. \\
+\emph{Verificar} un espectro & 0.6 a 3\,s & La búsqueda de componentes: 0.6\,s con un sextete
+  ($\alpha$-Fe), 1.5 a 2.5 con dos componentes, 3\,s con el más irregular. No carga Nexus. \\
+\emph{Refinar con Nexus} & 2 a 5\,s & Repetir la verificación y el ajuste de Nexus (0.3 a 2\,s). \\
+\emph{Comparar con Nexus} (3 candidatos) & 4 a 12\,s & Tres refinamientos. \\
 \bottomrule
 \end{tabularx}
 \caption{Tiempo de cada acción en el equipo de desarrollo (motor sin empaquetar).}
@@ -925,7 +1243,10 @@ ventana \emph{Interactive}.
 
 \begin{itemize}
   \item \textbf{Instaladores}: \archivo{dist/} contiene versiones del 1 de octubre, anteriores a
-    los controles físicos, a las ventanas de simulación y al solapamiento. Hay que volver a
+    los controles físicos, a las ventanas de simulación, al solapamiento y a todo el análisis de
+    espectros (que necesita además \archivo{analisis.py}, \archivo{refinar.py},
+    \archivo{fisica.py}, \archivo{HuellasMateriales.txt} y \archivo{NuclearIsotopos.txt}, ya
+    incluidos en los scripts de empaquetado). Hay que volver a
     generarlos (y subir la versión para que el instalador de Windows actualice una
     instalación existente).
   \item \textbf{Windows y Nexus 1.2.0}: el script de Windows genera los datos con
@@ -956,8 +1277,25 @@ ventana \emph{Interactive}.
   \item \textbf{Áreas de los picos}: las fórmulas son las de una transición 1/2\,$\rightarrow$\,3/2
     ($^{57}$Fe, $^{119}$Sn); con otros isótopos solo fijan ángulos. A1/A3 solo cambia
     con el espesor. La caja «Campo–muestra» supone el campo, la normal y el haz en un plano.
-  \item \textbf{Sin pruebas automáticas}: las verificaciones fueron manuales o
-    con scripts temporales.
+  \item \textbf{Pruebas automáticas solo del análisis}: la simulación (Java y el motor de
+    espectros) sigue sin pruebas automáticas.
+  \item \textbf{Análisis de espectros}:
+    \begin{itemize}
+      \item El modelo rápido es de absorbente delgado. Con muestras gruesas, las áreas no dan la
+        cantidad de cada fase: para eso está el refinamiento con Nexus.
+      \item La biblioteca tiene 11 huellas ($^{57}$Fe y $^{119}$Sn). La hematita por debajo de
+        Morin y la goethita llevan valores de baja temperatura con dispersión entre fuentes. El
+        SnO no está en el manual: su huella es de Jumas.
+      \item El QS se toma constante con la temperatura, que es razonable para el Fe$^{3+}$ pero no
+        para el Fe$^{2+}$. El campo medio describe mal algunos materiales a baja temperatura: el
+        $\alpha$-Fe usa Kuz'min, y los demás, campo medio.
+      \item En el refinamiento, la textura y la forma de las distribuciones quedan fijas en los
+        valores del ajuste rápido. Los espesores pueden quedar indeterminados, y la ventana lo
+        marca.
+      \item Solo se analizan isótopos con transición $1/2 \rightarrow 3/2$.
+      \item Con la calibración de Recoil no se aplica su corrección por spline. La primera
+        mitad del espectro se toma como la rama que sube.
+    \end{itemize}
   \item \textbf{Detalles menores}: \archivo{pom.xml} mínimo (el build real son los
     scripts), variables con nombre \texttt{voltajes} en
     \archivo{SpectrumPanel.java}, y el isótopo por defecto al arrancar (Dy161)
@@ -983,6 +1321,13 @@ ventana \emph{Interactive}.
   \item Evitar la duplicación de las fórmulas físicas entre Java y Python, o al menos
     comprobarlas juntas en las pruebas automáticas.
   \item Al arrancar, seleccionar automáticamente el isótopo del material.
+  \item Ampliar la biblioteca de huellas con el Mössbauer Mineral Handbook, empezando por los
+    minerales de hierro más frecuentes (lepidocrocita, ferrihidrita, siderita, pirita,
+    ilmenita\ldots), y con espectros de referencia medidos en el propio laboratorio.
+  \item Analizar isótopos con otros espines (Eu151, Sb121), diagonalizando el hamiltoniano
+    hiperfino.
+  \item Añadir el parámetro de Kuz'min a más materiales, ajustándolo a los datos de 77\,K y 4.2\,K
+    del manual.
 \end{enumerate}
 
 %======================================================================
@@ -1084,6 +1429,29 @@ D.~W. Marquardt, «An algorithm for least-squares estimation of nonlinear parame
 \emph{Journal of the Society for Industrial and Applied Mathematics} \textbf{11}(2),
 431--441 (1963).
 \href{https://doi.org/10.1137/0111030}{doi:10.1137/0111030}.
+
+\bibitem{stevens}
+J.~G. Stevens, A.~M. Khasanov, J.~W. Miller, H.~Pollak y Z.~Li (eds.), \emph{Mössbauer Mineral
+Handbook}, Mössbauer Effect Data Center, Asheville (2005).
+
+\bibitem{kuzmin}
+M.~D. Kuz'min, «Shape of temperature dependence of spontaneous magnetization of ferromagnets:
+quantitative analysis», \emph{Physical Review Letters} \textbf{94}, 107204 (2005).
+\href{https://doi.org/10.1103/PhysRevLett.94.107204}{doi:10.1103/PhysRevLett.94.107204}.
+
+\bibitem{schwarz}
+G.~Schwarz, «Estimating the dimension of a model», \emph{The Annals of Statistics}
+\textbf{6}(2), 461--464 (1978).
+\href{https://doi.org/10.1214/aos/1176344136}{doi:10.1214/aos/1176344136}.
+
+\bibitem{jumas}
+J.-C. Jumas, «Mössbauer spectroscopy of tin-containing materials», revisión publicada en
+\emph{Journal of Optoelectronics and Advanced Materials}.
+\url{https://old.joam.inoe.ro/arhiva/pdf7_1/Jumas.pdf}.
+
+\bibitem{recoil}
+K.~Lagarec y D.~G. Rancourt, \emph{Recoil: Mössbauer spectral analysis software for Windows},
+Universidad de Ottawa (1998). Programa.
 
 \bibitem{ceres}
 S.~Agarwal, K.~Mierle y The Ceres Solver Team, \emph{Ceres Solver}. Programa.

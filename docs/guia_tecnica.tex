@@ -90,7 +90,7 @@
   \Large Guía técnica del código\\[4pt]
   \normalsize Arquitectura, clases Java, módulos Python, comunicación entre
   componentes, modificaciones y cambios manuales}
-\author{Estado del código en el commit \texttt{934ca28}}
+\author{Estado del código en el commit \texttt{74dce87}}
 \date{}
 
 \begin{document}
@@ -100,7 +100,8 @@
 \begin{nota}[Cómo usar esta guía]
 La guía está pensada para leerse con el código abierto al lado. Las
 referencias del tipo \lin{Archivo.java}{120} indican archivo y línea en el
-commit \texttt{934ca28}; si el código cambia, búscalas por el nombre del método.
+commit \texttt{934ca28} (la parte de simulación); las del análisis de espectros
+experimentales se dan por nombre de método. Si el código cambia, búscalas por el nombre.
 
 \begin{itemize}
   \item Las secciones~\ref{sec:general} a~\ref{sec:repositorio} dan la visión de conjunto.
@@ -113,7 +114,8 @@ commit \texttt{934ca28}; si el código cambia, búscalas por el nombre del méto
     empaquetado, recetas para cambios frecuentes y problemas conocidos.
 \end{itemize}
 La física de los controles físicos se explica en detalle en el \emph{Informe técnico}
-(sección «Fundamentos físicos»); aquí solo se resume dónde está cada fórmula en el código.
+(sección «Fundamentos físicos») y la del análisis de espectros, en su sección «Análisis de
+espectros experimentales»; aquí solo se resume dónde está cada fórmula en el código.
 \end{nota}
 
 \tableofcontents
@@ -123,9 +125,9 @@ La física de los controles físicos se explica en detalle en el \emph{Informe t
 \section{Visión general}
 \label{sec:general}
 
-Interactive\_Moss simula espectros de transmisión Mössbauer. El usuario elige un
-material de la biblioteca de Nexus, un isótopo resonante y los parámetros
-hiperfinos; el programa calcula el espectro y lo dibuja. Hay tres formas de trabajar:
+Interactive\_Moss simula espectros de transmisión Mössbauer y analiza espectros medidos. El
+usuario elige un material de la biblioteca de Nexus, un isótopo resonante y los parámetros
+hiperfinos; el programa calcula el espectro y lo dibuja. Hay cuatro formas de trabajar:
 
 \begin{itemize}
   \item \textbf{Ventanas de simulación (Java Swing)}: la ventana principal es un escritorio
@@ -140,6 +142,11 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay tres formas de trab
     \emph{Interactive} de una ventana de simulación, con su modo y sus valores. Recalcula el
     espectro al mover cada slider, añade efectos experimentales (ruido de Poisson, fondo,
     deriva, no linealidad del transductor\ldots) y permite ajustar los parámetros con Nexus.
+  \item \textbf{Ventana de un espectro cargado (Java Swing)}: \emph{Cargar espectro} abre un
+    espectro medido. Con los datos experimentales que se conozcan (calibración, referencia del
+    IS, temperatura, fórmula\ldots), \emph{Verificar} lo describe en componentes y lo compara
+    con una biblioteca de huellas de materiales; \emph{Refinar} y \emph{Comparar con Nexus}
+    ajustan los candidatos con el cálculo completo y dan la fracción de cada fase.
 \end{itemize}
 
 \begin{table}[H]
@@ -149,9 +156,13 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay tres formas de trab
 \toprule
 Capa & Lenguaje / tecnología & Archivos \\
 \midrule
-Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (20 clases) \\
+Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (25 clases) \\
 Motor de cálculo & Python 3.13, argparse, NumPy, SciPy & \archivo{python/moss\_engine.py} \\
 Ventana interactiva & Python, Tkinter, Matplotlib & \archivo{python/InteractiveSpectrum.py} \\
+Análisis de espectros & Python, NumPy, SciPy (sin Nexus) & \archivo{python/analisis.py} \\
+Refinamiento & Python y Nexus & \archivo{python/refinar.py} \\
+Modelos físicos compartidos & Python, SciPy & \archivo{python/fisica.py} \\
+Pruebas del análisis & pytest & \archivo{python/tests/} \\
 Física nuclear & Nexus 2.0.0 (C++ con enlace SWIG) & paquete \texttt{nexus} de Anaconda \\
 Empaquetado & Bash/PowerShell, PyInstaller, jpackage & \archivo{empaquetado/} \\
 \bottomrule
@@ -204,8 +215,8 @@ Principios de diseño que conviene mantener:
   \item \textbf{Java no importa nada de Python ni de Nexus.} Toda la física
     pasa por el proceso \texttt{moss\_engine}. La excepción son las fórmulas de
     \clase{FisicaMossbauer}, duplicadas en Java para mostrar resultados al instante
-    y verificadas contra \texttt{nexus.theory} (y copiadas a su vez en
-    \archivo{InteractiveSpectrum.py} para los controles físicos de la ventana interactiva).
+    y verificadas contra \texttt{nexus.theory}. En Python están una sola vez, en
+    \archivo{fisica.py}, que usan la ventana interactiva y el análisis de espectros.
   \item \textbf{Un único punto de entrada en Python}, \archivo{moss\_engine.py},
     para que el empaquetado con PyInstaller produzca un solo ejecutable. La ventana
     interactiva no se lanza como script aparte: el motor la \emph{importa}.
@@ -221,7 +232,25 @@ Principios de diseño que conviene mantener:
     (selectores, parámetros, gráfica) y sus propios archivos. Lo único que comparten es
     lo que guarda \clase{Interactive\_Moss}: la lista de ventanas del escritorio, de la que
     \emph{Solapar} recoge las fases.
+  \item \textbf{El análisis no carga Nexus.} \archivo{analisis.py} solo usa NumPy y SciPy
+    (y los datos nucleares que \texttt{listar} escribe en \archivo{NuclearIsotopos.txt}), para
+    que \emph{Verificar} no pague el segundo largo de \texttt{import nexus}. Nexus entra solo en
+    \archivo{refinar.py}, que lo importa dentro de sus funciones.
+  \item \textbf{El refinamiento repite la verificación.} \texttt{refinar} y \texttt{comparar}
+    reciben los mismos argumentos que \texttt{verificar} más el número de descomposición y de
+    candidato, y vuelven a calcularlo todo: el análisis es determinista y así Java no tiene
+    que enviar el resultado de vuelta.
 \end{enumerate}
+
+\paragraph{Clases del análisis de espectros.} No están en la figura~\ref{fig:clases}.
+\clase{Interactive\_Moss} crea una \clase{VentanaEspectroCargado} por cada \emph{Cargar
+espectro}. Esta contiene un \clase{PanelDatosExperimentales} (los datos que se conocen, como
+argumentos del motor), un \clase{SpectrumPanel} (el espectro tal como llega) y, tras
+verificar, un \clase{GraficoAjuste} y dos tablas. Llama a los métodos estáticos de
+\clase{VerificarEspectro} (\metodo{verificar}, \metodo{refinar}, \metodo{comparar},
+\metodo{anadirHuella}), que lanzan el motor con \clase{EjecutarPython} y leen sus archivos.
+Los resultados del refinamiento y de la comparación se abren en una
+\clase{VentanaRefinamiento} nueva del escritorio.
 
 \subsection{Mapa de las clases Java}
 
@@ -336,6 +365,9 @@ Interactive_Moss/
 │   ├── Interactive_Moss.java     main(): escritorio, barra, menú «Ventanas»
 │   ├── VentanaSimulacion.java    una ventana de simulación (una fase)
 │   ├── VentanaSolapamiento.java  ventana de observación del solapamiento
+│   ├── VentanaEspectroCargado.java  un espectro medido: verificar, refinar, comparar
+│   ├── PanelDatosExperimentales.java  calibración, referencia, temperatura... (o libres)
+│   ├── VentanaRefinamiento.java  resultado del refinamiento o de la comparación con Nexus
 │   └── Python_Scripts/           (paquete; el nombre es histórico, todo es Java)
 │       ├── Configuracion.java        rutas: motor, scripts, carpeta de trabajo
 │       ├── EjecutarPython.java       lanza procesos y recoge la salida
@@ -353,10 +385,19 @@ Interactive_Moss/
 │       ├── RangoVelocidad.java       intervalo del eje X del solapamiento y su diálogo
 │       ├── SpectrumPanel.java        gráfica de una ventana de simulación (Java2D)
 │       ├── GraficoSolapamiento.java  gráfica del solapamiento (Java2D)
+│       ├── GraficoAjuste.java        gráfica de la verificación: datos, ajuste, componentes
+│       ├── VerificarEspectro.java    comandos verificar/refinar/comparar y lectura del informe
 │       └── TxT_Reader.java           lectura de archivos de texto
 ├── python/
-│   ├── moss_engine.py            motor: espectro / solapar / interactivo / listar
+│   ├── moss_engine.py            motor: espectro / solapar / interactivo / listar /
+│   │                             verificar / refinar / comparar
 │   ├── InteractiveSpectrum.py    ventana interactiva (se importa desde el motor)
+│   ├── analisis.py               verificación: calibración, componentes, hipótesis
+│   ├── refinar.py                refinamiento y comparación con Nexus
+│   ├── fisica.py                 Debye, Doppler 2.º orden, Brillouin, Kuz'min, áreas
+│   ├── tests/test_analisis.py    pruebas del análisis (pytest)
+│   ├── HuellasMateriales.txt     ESCRITO A MANO: huellas de la biblioteca
+│   ├── NuclearIsotopos.txt       generado por "listar": factores g, anchura natural
 │   ├── Materiales.txt            generado por "listar"
 │   ├── Isotopos.txt              generado por "listar"
 │   ├── MaterialIsotopo.txt       generado por "listar"
@@ -717,6 +758,83 @@ dibujo; las fracciones, el espesor y el eje X se aplican con \emph{Recalcular} (
 al aceptar su diálogo). \emph{Exportar datos} escribe velocidad, total y fases, absolutas y
 normalizadas, con la composición en líneas \texttt{\#}; \emph{Guardar imagen} pinta el
 gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
+
+\subsection{«Cargar espectro»}
+\label{sec:flujo-cargar}
+
+\begin{enumerate}
+  \item \metodo{cargarEspectro()} en \clase{Interactive\_Moss} (botón de la barra, Ctrl+O) abre un
+    \texttt{JFileChooser} con filtro \archivo{.txt} en la última carpeta usada.
+  \item \metodo{VentanaEspectroCargado.cargar(archivo)} lee el archivo con ISO-8859-1 (acepta
+    cualquier byte: cabeceras con tildes de otros programas) y toma los números de cada línea
+    separados por espacios, tabuladores, comas o punto y coma. Las líneas no numéricas
+    (cabeceras, comentarios) se saltan. La primera línea con datos fija el número de
+    columnas: con una, son cuentas por canal (eje X «Canal», desde 1); con dos o más, velocidad e
+    intensidad (el resto se ignora). Con menos de dos puntos lanza \texttt{IOException}.
+  \item El constructor crea el \clase{PanelDatosExperimentales} (con la calibración visible solo
+    si el espectro es por canal) y un \clase{SpectrumPanel} con los datos; la ventana se añade al
+    escritorio centrada.
+\end{enumerate}
+
+\subsection{«Verificar»}
+\label{sec:flujo-verificar}
+
+\begin{enumerate}
+  \item \metodo{verificar()} pide a \metodo{PanelDatosExperimentales.argumentos()} los argumentos
+    del motor. Si falta un archivo de calibración, el panel lo pide; si un dato no es un número
+    o la fórmula tiene un símbolo que no es un elemento, lanza
+    \texttt{IllegalArgumentException} con el mensaje para el usuario.
+  \item En un \texttt{SwingWorker}, \metodo{VerificarEspectro.verificar(archivo, argumentos,
+    "Verificacion\_N")} ejecuta \texttt{moss\_engine verificar} y lee sus dos archivos de
+    salida (sección~\ref{sec:archivos-analisis}) en un \texttt{Resultado}: descomposiciones
+    (\texttt{Modelo}), cada una con sus componentes y sus hipótesis (\texttt{Hipotesis}, con
+    sus \texttt{Asignacion}).
+  \item En el motor, \metodo{analisis.comando\_verificar}: \metodo{configurar} (isótopo, datos
+    experimentales, calibración), \metodo{preparar} (lectura, calibración y plegado),
+    \metodo{descomponer} (búsqueda en haz), y por cada descomposición \metodo{incertidumbres} y
+    \metodo{verificar} (hipótesis). Escribe la tabla y el informe.
+  \item \metodo{mostrar()} rellena el combo de descomposiciones (visible si hay alternativas) y
+    llama a \metodo{mostrarModelo()}, que rellena la tabla de candidatos y selecciona el
+    primero. Su oyente llama a \metodo{mostrarHipotesis()}: la escala $k$ y la referencia
+    $\delta$ del candidato (o las conocidas) pasan los componentes a valores reales
+    (\metodo{Componente.enEscala}) y el eje del gráfico a mm/s; el veredicto se redacta según
+    su confianza; \metodo{detalle} añade la calibración, la fórmula, los avisos del motor y si
+    hay candidatos casi igual de probables.
+  \item \metodo{motivoSinEscala} decide si se puede añadir a la biblioteca o refinar: no, si la
+    escala o la referencia no se conocen y ningún candidato confirmado las fijó.
+\end{enumerate}
+
+\subsection{«Añadir a la biblioteca»}
+\begin{enumerate}
+  \item \metodo{anadirABiblioteca()} toma los componentes sin asignar del candidato elegido, ya
+    en la escala real, y pide nombre, fórmula (rellena con la de la muestra) y densidad.
+  \item \metodo{VerificarEspectro.anadirHuella} escribe una línea en
+    \archivo{HuellasUsuario.txt} de la carpeta de trabajo: cada sitio con su incertidumbre
+    (\metodo{Componente.huella}: la del ajuste, nunca menor que la mínima de
+    \texttt{SIGMA\_MIN\_*}), los pesos \texttt{@} si hay varios sitios, y las opciones
+    \texttt{T=} (temperatura de la medida, si se conoce) y \texttt{densidad=}.
+  \item Vuelve a verificar: el espectro debería coincidir ahora con el material nuevo.
+\end{enumerate}
+
+\subsection{«Refinar con Nexus» y «Comparar con Nexus»}
+\label{sec:flujo-refinar}
+
+\begin{enumerate}
+  \item \metodo{refinar()} y \metodo{comparar()} usan \metodo{ejecutarNexus(estado, tarea)}: la
+    tarea se ejecuta en un \texttt{SwingWorker} con los botones desactivados y devuelve una
+    \clase{VentanaRefinamiento}, que se abre en el escritorio.
+  \item \metodo{VerificarEspectro.refinar} ejecuta \texttt{moss\_engine refinar} con los mismos
+    argumentos que la última verificación más \texttt{-{}-modelo} y \texttt{-{}-hipotesis}
+    (0 = sin candidato); \metodo{comparar}, \texttt{moss\_engine comparar} con
+    \texttt{-{}-candidatos 3}. Los dos informes se leen con \metodo{leerRefinamiento}
+    (las líneas de cada candidato de la comparación llevan su número delante).
+  \item En el motor, \metodo{refinar.preparar\_modelo} repite la verificación;
+    \metodo{refinar.refinar} construye las capas (\metodo{construir\_fases},
+    \metodo{material\_nexus}, \metodo{sitio\_nexus}), escala los espesores a la absorción de
+    los datos, ajusta con \texttt{nx.Fit} y calcula las fracciones, sus errores, la curva de
+    cada fase sola y la distancia a las huellas (\metodo{discrepancia\_huellas});
+    \metodo{refinar.comparar} refina los candidatos y los ordena.
+\end{enumerate}
 
 %======================================================================
 \section{Clases Java}
@@ -1370,6 +1488,107 @@ Habla con & La crea \clase{VentanaSolapamiento}; \clase{VentanaSimulacion} usa s
 \end{itemize}
 
 %----------------------------------------------------------------------
+\subsection{\clase{VentanaEspectroCargado}}
+
+\begin{ficha}
+Papel & Un espectro medido en el escritorio: el panel de datos experimentales a la izquierda;
+  a la derecha, el espectro tal como llega y, tras verificar, el ajuste, el veredicto, la
+  tabla de candidatos y la de componentes. Botones \emph{Verificar}, \emph{Comparar con
+  Nexus}, \emph{Refinar con Nexus} y \emph{Añadir a la biblioteca}. \\
+Estado & \texttt{archivo}, \texttt{numero} (para los archivos de intercambio), \texttt{datos}
+  (el panel), \texttt{ultimo} (el \texttt{Resultado}), \texttt{argumentosUltimos} y
+  \texttt{isotopoVerificado} (los de la última verificación: el refinamiento usa los mismos). \\
+Habla con & \clase{PanelDatosExperimentales}, \clase{VerificarEspectro},
+  \clase{GraficoAjuste}, \clase{VentanaRefinamiento}; la crea \clase{Interactive\_Moss}. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \metodo{cargar(File)} (estático) y \metodo{numeros(linea)}: lectura del archivo
+    (sección~\ref{sec:flujo-cargar}).
+  \item \metodo{verificar}, \metodo{mostrar}, \metodo{mostrarModelo}, \metodo{mostrarHipotesis},
+    \metodo{detalle}: sección~\ref{sec:flujo-verificar}. \metodo{modeloElegido} y
+    \metodo{hipotesisElegida} leen el combo y la fila elegida.
+  \item \metodo{refinar}, \metodo{comparar}, \metodo{ejecutarNexus} (con la interfaz
+    \texttt{TareaNexus}): sección~\ref{sec:flujo-refinar}.
+  \item \metodo{anadirABiblioteca}, \metodo{motivoSinEscala}, \metodo{conError}.
+\end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{PanelDatosExperimentales}}
+
+\begin{ficha}
+Papel & Los datos experimentales de un espectro cargado, cada uno con su casilla «libre», y
+  su traducción a argumentos del motor. \\
+Estado & Isótopo (combo con \metodo{VerificarEspectro.isotoposAnalizables()}); calibración
+  (\texttt{calAlfaFe}, \texttt{calRecoil} o \texttt{calVmax}, con sus archivos, la velocidad
+  máxima, su precisión y el plegado); referencia del IS; anchura mínima; pendiente;
+  temperatura; fórmula. \\
+Habla con & Lo crea \clase{VentanaEspectroCargado}, que le pide \metodo{argumentos()}. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \metodo{argumentos()}: \texttt{-{}-isotopo}, la calibración (\texttt{-{}-calibracion-alfa-fe},
+    \texttt{-{}-calibracion} o \texttt{-{}-velocidad-max} con \texttt{-{}-plegado}), la escala
+    (\metodo{argumentosEscala}: \texttt{-{}-escala-min/-max} según la precisión; «desconocida»
+    toma 10\,mm/s como nominal y $k$ entre 0.1 y 1.6), la referencia (\texttt{-{}-referencia-is}
+    o \texttt{-{}-referencia-is-libre}; con $^{57}$Fe y calibración de $\alpha$-Fe no se envía),
+    \texttt{-{}-anchura-min}, \texttt{-{}-pendiente}, \texttt{-{}-temperatura} o
+    \texttt{-{}-temperatura-libre} y \texttt{-{}-formula} (con los símbolos comprobados contra
+    \texttt{ELEMENTOS}).
+  \item \metodo{cambiarIsotopo()}: con otro isótopo cambia las referencias (\texttt{REFERENCIAS}
+    o \texttt{REFERENCIAS\_OTRAS}), la anchura por defecto y la nota de la referencia, y avisa a
+    los oyentes de \metodo{alCambiarIsotopo} (el texto del botón \emph{Verificar}).
+  \item \metodo{actualizar()}: qué está activo según la calibración, la precisión y las casillas.
+  \item \metodo{descripcionCalibracion()}, \metodo{getFormula()}, \metodo{getIsotopo()},
+    \metodo{setAnchuraCalibracion} (muestra la $\Gamma$ del $\alpha$-Fe de calibración).
+\end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{VentanaRefinamiento}}
+
+Ventana del escritorio con el resultado de \texttt{refinar} (un constructor) o de
+\texttt{comparar} (otro: arriba la tabla de candidatos con su probabilidad relativa, $\Delta$BIC,
+$\chi^2$ y $\chi^2$ de las huellas; al elegir uno, su refinamiento abajo). \metodo{panel(r)}
+construye el de un refinamiento: un \clase{GraficoAjuste} con las curvas de las fases, las notas
+(con avisos si la composición es genérica o un espesor queda indeterminado) y las tablas de
+fases y sitios.
+
+%----------------------------------------------------------------------
+\subsection{\clase{VerificarEspectro}}
+
+\begin{ficha}
+Papel & Lanza \texttt{verificar}, \texttt{refinar} y \texttt{comparar} y lee sus archivos;
+  escribe las huellas del usuario. \\
+Estado & Ninguno (métodos estáticos y \texttt{record}s). \\
+Habla con & \clase{EjecutarPython} y \clase{Configuracion}; la usan
+  \clase{VentanaEspectroCargado}, \clase{PanelDatosExperimentales} y
+  \clase{VentanaRefinamiento}. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \texttt{record}s: \texttt{Componente} (valores medidos con sus $\sigma$; \metodo{enEscala},
+    \metodo{tipoBase}, \metodo{descripcion}, \metodo{huella}), \texttt{Asignacion},
+    \texttt{Hipotesis}, \texttt{Modelo}, \texttt{Resultado} (\metodo{escalaConocida},
+    \metodo{referenciaConocida}, \metodo{temperaturaConocida}), \texttt{SitioRefinado},
+    \texttt{FaseRefinada}, \texttt{Refinamiento} y \texttt{Candidato}.
+  \item \metodo{verificar}, \metodo{refinar}, \metodo{comparar}: construyen el comando
+    (con \archivo{HuellasMateriales.txt} y \archivo{HuellasUsuario.txt}) y leen el resultado;
+    \metodo{leer}, \metodo{leerRefinamiento} y \metodo{columnas} (tabla con cabecera, por nombre).
+  \item \metodo{isotoposAnalizables()}: los de \archivo{DatosIsotopos.txt} con espines
+    $1/2 \rightarrow 3/2$ y datos en \archivo{NuclearIsotopos.txt}.
+  \item \metodo{anadirHuella}, \metodo{archivoUsuario}, \metodo{conIncertidumbre}.
+\end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{GraficoAjuste}}
+
+Gráfica de la verificación y del refinamiento: los datos en puntos grises, el ajuste en negro y
+cada componente (o fase) con trazo discontinuo en el color de
+\metodo{GraficoSolapamiento.colorFase}. \metodo{setModelo(velocidades, modelo, escala)} multiplica
+el eje por la escala $k$ del candidato; con la escala desconocida y sin candidato, el eje queda en
+unidades medidas y el título lo dice.
+
+%----------------------------------------------------------------------
 \subsection{\clase{TxT\_Reader}}
 
 Clase de paquete. Se le da la ruta con \metodo{setRuta} y \metodo{ArxiV()} devuelve todas las
@@ -1646,6 +1865,103 @@ $\theta_D$, spin, $T$ orden, $B_\text{hf}(0)$, orden & Java & campos y menús & 
 \end{tabular}
 \end{table}
 
+\subsection{\archivo{analisis.py}: verificación de espectros}
+\label{sec:analisis}
+
+\begin{ficha}
+Papel & Subcomando \texttt{verificar}: prepara el espectro, lo describe en componentes y lo
+  compara con la biblioteca. No importa Nexus. \\
+Estado & El isótopo del análisis en curso (\texttt{ISO}, un \texttt{Isotopo}; por defecto
+  $^{57}$Fe), fijado con \metodo{usar\_isotopo}: cada ejecución del motor analiza un espectro.
+  Lo demás pasa como argumentos (\texttt{Opciones}, \texttt{Modelo}). \\
+Habla con & \archivo{moss\_engine.py} (lo importa), \archivo{fisica.py},
+  \archivo{refinar.py} (que usa sus funciones) y los archivos de huellas y de datos. \\
+\end{ficha}
+
+\paragraph{Estructura del archivo.} Tres partes con un comentario de cabecera cada una:
+\begin{description}
+  \item[Constantes y tipos.] Posiciones del $\alpha$-Fe, incertidumbres por defecto de las
+    huellas (\texttt{SIGMA\_HUELLA}), umbrales (\texttt{PROBABILIDAD\_MINIMA}, \texttt{MEJORA\_BIC},
+    \texttt{HAZ}, \texttt{PRESELECCION}\ldots), parámetros de cada tipo de componente
+    (\texttt{PARAMETROS}) y sus límites físicos (\texttt{LIMITES}, \texttt{LIMITES\_TIPO}). La
+    clase \texttt{Isotopo} y \metodo{isotopo\_fe57}, \metodo{isotopo\_desde\_datos} y
+    \metodo{cargar\_isotopo}; \texttt{Opciones} (los datos experimentales: \texttt{None} = libre,
+    y \metodo{limites}, que pasa los límites físicos a valores medidos con la escala y la
+    referencia libres) y \texttt{Modelo}.
+  \item[1. Preparar.] \metodo{leer\_espectro}, \metodo{leer\_calibracion\_recoil},
+    \metodo{calibrar\_alfa\_fe} (ajuste del perfil del $\alpha$-Fe en cada mitad, con término
+    cuadrático si mejora el BIC), \metodo{velocidades\_triangulo}, \metodo{plegar\_por\_simetria},
+    \metodo{plegar} y \metodo{preparar}, que devuelve velocidades, intensidades, $\sigma$ y lo
+    que se hizo.
+  \item[2. Descomponer.] El modelo: \metodo{lineas}, \metodo{anchos\_gaussianos},
+    \metodo{absorcion} (todas las líneas a la vez; con distribución, Voigt de igual área),
+    \metodo{area}, \metodo{desempaquetar}, \metodo{modelo}. El ajuste: \metodo{ajustar}
+    (\texttt{least\_squares} con límites, la pendiente fija si se conoce y el término a priori de
+    simetría de los dobletes) e \metodo{incertidumbres} (covarianza). La búsqueda:
+    \metodo{minimos} y \metodo{candidatos} (puntos de partida), \metodo{preseleccionar}
+    (profundidad óptima en forma cerrada), \metodo{ampliar} (ajuste rápido, finalistas distintos,
+    ajuste completo y variante con distribución), \metodo{en\_limite}, \metodo{reemparejar}
+    (los tres emparejamientos de dos dobletes), \metodo{penalizacion}, \metodo{firma} y
+    \metodo{descomponer} (búsqueda en haz y alternativas).
+  \item[3. Verificar.] Huellas: \metodo{valor\_incertidumbre} (\texttt{0.37(2)}),
+    \metodo{leer\_datos\_fisicos}, \metodo{leer\_huellas}, \metodo{sitios\_a\_temperatura}
+    (Debye para el IS; campo medio o Kuz'min para el campo; validez). Comparación:
+    \metodo{filas} (observables de un componente frente a un sitio), \metodo{filas\_areas},
+    \metodo{ajustar\_escala} ($k$ y $\delta$ por mínimos cuadrados ponderados),
+    \metodo{hipotesis} (enumeración, temperatura libre por rejilla y ajuste fino, orden),
+    \metodo{veredicto}, \metodo{verificar} (con el filtro por fórmula). Comando:
+    \metodo{opciones\_desde\_args}, \metodo{calibracion\_desde\_args}, \metodo{configurar}
+    (común con \archivo{refinar.py}) y \metodo{comando\_verificar}.
+\end{description}
+
+\begin{cuidado}[Al tocar el análisis]
+\begin{itemize}
+  \item Los valores de los componentes son \emph{medidos}: sin la escala $k$ ni la referencia
+    $\delta$, que dependen de la hipótesis. Los límites de \texttt{LIMITES} son físicos;
+    \metodo{Opciones.limites} los traduce.
+  \item Cambiar un umbral (\texttt{MEJORA\_BIC}, \texttt{PROBABILIDAD\_MINIMA}, \texttt{SIGMA\_*})
+    cambia veredictos: después, pasar las pruebas.
+  \item \texttt{ISO} es estado del módulo. En las pruebas, la \emph{fixture} \texttt{estano} lo
+    cambia y lo devuelve al $^{57}$Fe al terminar.
+\end{itemize}
+\end{cuidado}
+
+\subsection{\archivo{refinar.py}: refinamiento y comparación con Nexus}
+
+Subcomandos \texttt{refinar} y \texttt{comparar}. \metodo{preparar\_modelo} repite la
+verificación; \metodo{construir\_fases} hace una fase por material del candidato y una por cada
+componente sin identificar; \metodo{material\_nexus} toma el material de la biblioteca de Nexus,
+o lo construye con \metodo{composicion(formula)} y la densidad de la huella, o usa
+\metodo{material\_generico} (Fe$_2$O$_3$ para $^{57}$Fe, SnO$_2$ para $^{119}$Sn);
+\metodo{orientacion} pasa la textura a ángulos de Nexus; \metodo{sitio\_nexus} crea el
+\texttt{nx.Hyperfine} con los parámetros que se ajustan y sus límites. \metodo{refinar} escala
+los espesores a la absorción de los datos, ajusta, y calcula fracciones, errores, curvas y
+\metodo{discrepancia\_huellas}. \metodo{comparar} refina $n$ candidatos y los ordena;
+\metodo{escribir\_refinamiento} y \metodo{columnas\_refinamiento} escriben la salida.
+
+\begin{cuidado}[Pesos entre sitios]
+Los pesos de los sitios de un material quedan fijos. Nexus los normaliza dentro del material y,
+libres, uno puede crecer sin límite y anular a los demás (sus parámetros dejan de influir).
+Por la misma razón cada componente sin identificar va en su propia capa.
+\end{cuidado}
+
+\subsection{\archivo{fisica.py}: modelos físicos}
+
+Las fórmulas de Debye (\metodo{lamb\_moessbauer}, \metodo{doppler\_segundo\_orden}), Brillouin
+(\metodo{imanacion\_reducida}), Kuz'min (\metodo{imanacion\_kuzmin}, solo para el análisis) y
+las de las áreas de los picos (\metodo{razon\_sextete}, \metodo{angulo\_sextete},
+\metodo{angulo\_doblete}). Las usan \archivo{InteractiveSpectrum.py} (que antes las tenía
+copiadas), \archivo{analisis.py} y \archivo{refinar.py}. Son las mismas que
+\clase{FisicaMossbauer}: un cambio aquí hay que repetirlo allí.
+
+\subsection{\archivo{tests/test\_analisis.py}: pruebas}
+
+39 pruebas con pytest (sección~\ref{sec:pruebas}). Las funciones auxiliares
+\metodo{analizar}, \metodo{cuentas} (espectro con el modelo rápido y ruido de Poisson),
+\metodo{espectro\_nexus} (calculado con Nexus, independiente del modelo rápido),
+\metodo{componentes\_de} (los sitios de una huella a una temperatura) y \metodo{huella}
+permiten escribir pruebas nuevas en pocas líneas.
+
 %======================================================================
 \section{Nexus (C++), en resumen}
 \label{sec:nexus}
@@ -1755,6 +2071,55 @@ Fe=1;1043;33.9;F
 hematite=5/2;956;54.2;AF
 \end{Verbatim}
 
+\subsection*{Archivos del análisis de espectros}
+\label{sec:archivos-analisis}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Archivo & Quién lo escribe & Formato y uso \\
+\midrule
+\archivo{Verificacion\_N.txt} & \texttt{verificar} & Cabecera \texttt{velocidad datos1 ajuste1
+  m1c1 \ldots{} datos2 \ldots}: la velocidad medida y, por descomposición $k$, los datos y el
+  ajuste normalizados y la transmisión de cada componente. \\
+\archivo{Verificacion\_N\_informe.txt} & \texttt{verificar} & Líneas \texttt{clave=valor}:
+  generales (\texttt{veredicto}, \texttt{materiales}, \texttt{calibracion\ldots},
+  \texttt{escala}, \texttt{referencia\_is}, \texttt{temperatura}, \texttt{linea\_exterior},
+  \texttt{aviso}\ldots) y, por descomposición, \texttt{modelo=}, \texttt{componente=},
+  \texttt{hipotesis=} y \texttt{asignacion=} (campos separados por \texttt{;}, descritos en
+  un comentario de \metodo{comando\_verificar}). \\
+\archivo{Refinamiento\_N.txt}, \archivo{\_informe.txt} & \texttt{refinar} & Columnas
+  \texttt{velocidad datos ajuste fase1 \ldots}; informe \texttt{refinado=}, \texttt{fase=},
+  \texttt{sitio=}. \\
+\archivo{Comparacion\_N.txt}, \archivo{\_informe.txt} & \texttt{comparar} & Igual, con el número
+  de candidato como sufijo de las columnas y como prefijo de las líneas, más
+  \texttt{candidato=}. \\
+\archivo{HuellasMateriales.txt} & a mano & La biblioteca (carpeta de scripts). \\
+\archivo{HuellasUsuario.txt} & Java & Las huellas que añade el usuario (carpeta de trabajo). \\
+\archivo{NuclearIsotopos.txt} & \texttt{listar} & \texttt{isótopo=g\_fund;g\_exc;anchura;abundancia}
+  (anchura natural en mm/s). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Formato de una huella (los detalles, en la cabecera de \archivo{HuellasMateriales.txt}). En el
+archivo cada huella ocupa una sola línea; aquí las largas se parten para que quepan:
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+nombre = material_nexus ; isotopo ; sitio | sitio ... ; formula ; opciones
+alfa-Fe   = Fe    ; Fe57 ; sextete 0.00(1) 0.00(2) 33.0(2) ; Fe ; kuzmin=0.35,4
+magnetita = Fe3O4 ; Fe57 ; sextete 0.28(4) 0.00(4) 49.1(5) @1
+                         | sextete 0.67(5) 0.00(5) 46.0(5) @2 ; Fe3O4 ; validez=125-858
+goethita  = -     ; Fe57 ; sextete 0.48(4) -0.25(10) 49.9(7) ; FeOOH
+                         ; T=4.2 validez=4-390 densidad=4.27 spin=5/2 orden=400
+\end{Verbatim}
+Sitios: \texttt{singlete IS}, \texttt{doblete IS QS} o \texttt{sextete IS 2e B}, con la
+incertidumbre opcional entre paréntesis (\texttt{0.37(2)} = 0.37 $\pm$ 0.02) y el peso \texttt{@}
+opcional. Opciones: \texttt{T}, \texttt{validez}, \texttt{debye}, \texttt{spin}, \texttt{orden},
+\texttt{kuzmin} y \texttt{densidad}.
+
+
 %======================================================================
 \section{Interfaz de línea de comandos del motor}
 \label{sec:cli}
@@ -1851,7 +2216,45 @@ Nexus (los mismos nombres que en \texttt{espectro}) y del modo físico
 \metodo{main()} de \archivo{moss\_engine.py}.
 
 \subsubsection*{\texttt{moss\_engine listar [-{}-carpeta DIR]}}
-Escribe en \texttt{DIR} los cinco archivos de datos generados (sección~\ref{sec:engine}).
+Escribe en \texttt{DIR} los seis archivos de datos generados (sección~\ref{sec:engine}),
+\archivo{NuclearIsotopos.txt} incluido.
+
+\subsubsection*{\texttt{moss\_engine verificar}, \texttt{refinar} y \texttt{comparar}}
+Los tres aceptan los mismos argumentos (función \metodo{argumentos\_verificar} de
+\archivo{moss\_engine.py}); \texttt{refinar} añade \texttt{-{}-modelo} y \texttt{-{}-hipotesis}
+(0 = sin candidato), y \texttt{comparar}, \texttt{-{}-modelo} y \texttt{-{}-candidatos}.
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{8.4cm}@{}}
+\toprule
+Opción & Defecto & Significado \\
+\midrule
+\endhead
+\texttt{-{}-archivo} & obligat. & Espectro: velocidad e intensidad, o cuentas por canal \\
+\texttt{-{}-huellas} & obligat. & Uno o más archivos de huellas \\
+\texttt{-{}-isotopo} & \texttt{Fe57} & Isótopo con transición $1/2\rightarrow3/2$ \\
+\texttt{-{}-calibracion-alfa-fe} & --- & Espectro de $\alpha$-Fe por canal (calibración propia) \\
+\texttt{-{}-calibracion} & --- & Archivo \archivo{.cal} de Recoil \\
+\texttt{-{}-velocidad-max}, \texttt{-{}-plegado} & --- & Sin calibración: $v_\text{max}$ y canal del
+  pico (sin él, se busca por simetría) \\
+\texttt{-{}-escala-min}, \texttt{-max} & 1, 1 & Intervalo de $k$ (iguales: escala conocida) \\
+\texttt{-{}-referencia-is} / \texttt{-{}-referencia-is-libre} & 0 & mm/s que se suman al IS
+  / ajustarla \\
+\texttt{-{}-temperatura} / \texttt{-{}-temperatura-libre} & 295 & K / ajustarla \\
+\texttt{-{}-formula} & --- & Fórmula o elementos de la muestra \\
+\texttt{-{}-anchura-min}, \texttt{-{}-pendiente} & libres & Anchura mínima de las líneas;
+  pendiente de la línea base \\
+\texttt{-{}-carpeta-datos} & la de las huellas & Con \archivo{DebyeMateriales.txt},
+  \archivo{MagnetismoMateriales.txt} y los datos de los isótopos \\
+\texttt{-{}-salida-datos}, \texttt{-{}-salida-informe} & & Archivos de salida \\
+\bottomrule
+\end{longtable}
+\begin{lstlisting}[language=bash]
+python python/moss_engine.py verificar --archivo Fe221205.txt --calibracion-alfa-fe Fe221205.txt \
+    --huellas python/HuellasMateriales.txt --salida-datos /tmp/v.txt --salida-informe /tmp/vi.txt
+python python/moss_engine.py comparar --archivo mezcla.txt --huellas python/HuellasMateriales.txt \
+    --salida-datos /tmp/c.txt --salida-informe /tmp/ci.txt
+\end{lstlisting}
+
+
 
 %======================================================================
 \section{Dónde está cada fórmula física}
@@ -1861,9 +2264,9 @@ La explicación física completa (qué es el factor de Lamb-Mössbauer, el model
 el Doppler de segundo orden, el campo medio y el efecto del campo externo) está en el
 informe técnico. Aquí, solo dónde está cada cosa en el código:
 
-Las fórmulas de los controles físicos están también, copiadas, en
-\archivo{InteractiveSpectrum.py} (líneas 51--153), porque la ventana interactiva las necesita
-en modo físico: un cambio en las de Java hay que repetirlo allí.
+Las fórmulas de los controles físicos están también en Python, en \archivo{fisica.py}, que
+usan la ventana interactiva y el análisis de espectros: un cambio en las de Java hay que
+repetirlo allí.
 
 \begin{table}[H]
 \centering
@@ -1898,6 +2301,20 @@ Capas de las fases & $d_i = d\,x_i/\sum x$; fondo con $f=0$ &
 Área de absorción & $\int(1-T/T_\text{fondo})\,dv$ (trapecios) & \lin{VentanaSolapamiento.java}{341} \\
 $\theta_D$ de cada material & $f_\text{Debye}(300\,\text{K},\theta_D)=f_\text{Nexus}$ &
   \archivo{moss\_engine.py}, \metodo{comando\_listar} \\
+\multicolumn{3}{@{}l}{\emph{Análisis de espectros}} \\
+Imanación de Kuz'min & $[1-s\,t^{3/2}-(1-s)\,t^p]^{1/3}$ & \archivo{fisica.py}, \metodo{imanacion\_kuzmin} \\
+Líneas de un sextete $1/2\rightarrow3/2$ & $v = c\mu_N B(g_g m_g - g_e m_e)/E_\gamma$ &
+  \archivo{analisis.py}, \metodo{isotopo\_desde\_datos} \\
+Componente con distribución & Voigt de igual área, $\sigma_j=|c_j|\sigma_B$ (sextete) o
+  $\sigma_\text{QS}/2$ (doblete) & \metodo{anchos\_gaussianos}, \metodo{\_voigt} \\
+Criterio de componentes & $\chi^2 + k\ln n$ (más el a priori de simetría) &
+  \metodo{nuevo\_modelo}, \metodo{descomponer} \\
+Escala y referencia & $k\,o+\delta \approx r$, mínimos cuadrados ponderados &
+  \metodo{ajustar\_escala} \\
+Huella a otra temperatura & IS + $\Delta\delta_\text{SOD}$; $B\,m(T)/m(T_\text{ref})$ &
+  \metodo{sitios\_a\_temperatura} \\
+Fracción de cada fase & $n_i d_i/a_i$ normalizada & \archivo{refinar.py}, \metodo{refinar} \\
+Textura en Nexus & $\beta$ de A+/A$-$; $\theta$ de A2/A3 & \archivo{refinar.py}, \metodo{orientacion} \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1953,8 +2370,11 @@ Los dos scripts siguen tres pasos:
     (con NumPy, SciPy, Matplotlib, pybaselines y PyInstaller), copian Nexus
     (Linux) o lo instalan desde su \archivo{.whl} (Windows), y PyInstaller
     produce \archivo{moss\_engine} en modo \texttt{-{}-onedir}, con
-    \texttt{-{}-hidden-import InteractiveSpectrum} (porque solo se importa dentro de una
-    función y PyInstaller no lo detectaría) y \texttt{-{}-collect-all nexus}.
+    \texttt{-{}-hidden-import} de \texttt{InteractiveSpectrum}, \texttt{analisis},
+    \texttt{fisica} y \texttt{refinar} (porque solo se importan dentro de una función y
+    PyInstaller podría no detectarlos) y \texttt{-{}-collect-all nexus}. Copian además
+    \archivo{HuellasMateriales.txt} (y, en Linux, \archivo{NuclearIsotopos.txt}; en Windows lo
+    genera \texttt{listar}).
   \item \textbf{Interfaz}: \texttt{javac -{}-release 25} y \texttt{jar}.
   \item \textbf{jpackage}: une el \archivo{.jar}, la carpeta \archivo{motor/}, la
     carpeta \archivo{python/} con los datos y un Java propio (\texttt{java.desktop}).
@@ -2043,10 +2463,40 @@ Ventana interactiva & \archivo{InteractiveSpectrum.py} (reorganizada en \metodo{
   \archivo{moss\_engine.py}, \clase{EjecutarInteractivo}, \clase{HyperfineParameter},
   \clase{ControlesFisicos} & Arranca con el modo y los valores de la ventana Java;
   controles físicos, espesor e inclinación. \\
+Cargar espectros & \clase{Interactive\_Moss}, \clase{VentanaEspectroCargado} (nueva)
+  & Abrir un espectro medido (\archivo{.txt}). \\
+Verificación & \archivo{analisis.py}, \archivo{HuellasMateriales.txt} (nuevos),
+  \clase{VerificarEspectro}, \clase{GraficoAjuste} (nuevas), \archivo{moss\_engine.py}
+  (\texttt{verificar}) & Componentes y comparación con la biblioteca. \\
+Datos experimentales & \clase{PanelDatosExperimentales} (nueva), \archivo{analisis.py}
+  & Calibración propia con $\alpha$-Fe, incertidumbres, alternativas; cada dato libre o
+  conocido; escala, referencia y temperatura ajustables; fórmula química. \\
+Huellas completas & \archivo{analisis.py}, \archivo{fisica.py} (nueva; con las fórmulas que
+  tenía \archivo{InteractiveSpectrum.py}) & Incertidumbre, peso, temperatura y validez de cada
+  huella; Debye y campo medio. \\
+Distribuciones y refinamiento & \archivo{refinar.py}, \clase{VentanaRefinamiento} (nuevos)
+  & Componentes con distribución; ajuste con Nexus y fracción de cada fase. \\
+Otros isótopos & \archivo{analisis.py}, \archivo{refinar.py}, \archivo{NuclearIsotopos.txt}
+  & Transiciones $1/2\rightarrow3/2$ con sus factores $g$; huellas de $^{119}$Sn. \\
+Comparación & \archivo{refinar.py} (\texttt{comparar}), \clase{VentanaRefinamiento}
+  & Refina los mejores candidatos y los ordena por el BIC del ajuste completo. \\
+Biblioteca revisada & \archivo{HuellasMateriales.txt}, \archivo{fisica.py} (Kuz'min)
+  & Valores del Mössbauer Mineral Handbook; maghemita y goethita. \\
 \bottomrule
 \end{longtable}
 
 \begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{black!15}]
+74dce87  Biblioteca de huellas revisada con el Mössbauer Mineral Handbook
+e67e12a  Paso 5 de la verificación: comparación de candidatos con Nexus
+bae6a0e  Fase 4 de la verificación: otros isótopos (119Sn y los de transición 1/2 -> 3/2)
+3a92bcf  Fase 3 (2/2): refinamiento con Nexus y fracción de hierro en cada fase
+cc3c3cb  Fase 3 (1/2): componentes con distribución y huellas de usuario más completas
+d249096  Fase 2 de la verificación: huellas con incertidumbre, temperatura y razón de áreas
+2bb2f1d  Verificación sin calibración: escala libre, fórmula química y ranking de candidatos
+d581df3  Fase 1 de la verificación: calibración propia, incertidumbres y datos experimentales
+ef14e3c  Añade la verificación de espectros experimentales de Fe57
+dea395f  Añade la opción de cargar espectros desde archivos .txt
+982f842  Actualiza la guía técnica y el informe con las ventanas, el solapamiento y la velocidad
 934ca28  Añade ventanas de simulación, solapamiento de fases y controles de velocidad
 f29a0a3  Actualiza la guía técnica y el informe con las áreas de picos y el panel «Muestra»
 b73f2a4  Añade áreas de picos, ángulo del campo y panel «Muestra»
@@ -2160,6 +2610,37 @@ Añadir el título en el \texttt{DefaultTableModel} del constructor de
 celdas). Si el dato es de la fase, sale de \clase{ParametrosFase}; si es del cálculo, de
 \texttt{resultado} con los métodos \metodo{area} o \metodo{profundidad} como modelo.
 
+\subsection{Añadir o corregir una huella de la biblioteca}
+Editar \archivo{python/HuellasMateriales.txt} (formato en la sección~\ref{sec:archivos-analisis}).
+Conviene dar la incertidumbre de cada valor con la dispersión real entre muestras (no solo el
+error de una medida), la temperatura de los valores (\texttt{T=}) si no es la ambiente y, para
+materiales que no están en Nexus, la fórmula y la densidad. Después:
+\texttt{python -m pytest python/tests}. No hay que recompilar Java.
+
+\subsection{Añadir un tipo de componente}
+\begin{enumerate}
+  \item \archivo{analisis.py}: sus parámetros en \texttt{PARAMETROS}, sus límites en
+    \texttt{LIMITES} o \texttt{LIMITES\_TIPO}, sus líneas en \metodo{lineas} (o su ensanchamiento
+    en \metodo{anchos\_gaussianos}) y sus puntos de partida en \metodo{candidatos} o en
+    \metodo{ampliar}. Con qué tipo de huella se compara: \metodo{base} y \metodo{filas}.
+  \item La línea \texttt{componente=} de \metodo{comando\_verificar} y su lectura en
+    \metodo{VerificarEspectro.componente}; su texto en \metodo{Componente.descripcion}.
+  \item Su sitio de Nexus en \metodo{refinar.sitio\_nexus}.
+\end{enumerate}
+
+\subsection{Añadir un dato experimental}
+Un campo en \texttt{Opciones} (con \texttt{None} = libre), su argumento en
+\metodo{argumentos\_verificar} de \archivo{moss\_engine.py} y en
+\metodo{opciones\_desde\_args}, su efecto en el análisis y, si se ajusta en cada hipótesis, en
+\metodo{libres\_ajustados} (resta grados de libertad). En Java, el control con su casilla
+«libre» en \clase{PanelDatosExperimentales} y su argumento en \metodo{argumentos()}.
+
+\subsection{Añadir huellas de otro isótopo}
+Si es $1/2\rightarrow3/2$ y está en \archivo{NuclearIsotopos.txt}, ya se analiza: basta con
+añadir sus huellas (con el isótopo en el segundo campo) y, si conviene, sus intervalos de IS y
+QS en \texttt{INTERVALOS\_ISOTOPO} y su material genérico en \texttt{MATERIAL\_GENERICO} de
+\archivo{refinar.py}.
+
 \subsection{Depurar un fallo del motor}
 \begin{enumerate}
   \item La salida completa del motor aparece en la consola de NetBeans; el diálogo
@@ -2171,7 +2652,24 @@ celdas). Si el dato es de la fase, sale de \clase{ParametrosFase}; si es del cá
 %======================================================================
 \section{Pruebas y verificación}
 
-No hay pruebas automáticas en el repositorio. Las comprobaciones hechas en la revisión fueron:
+\label{sec:pruebas}
+\textbf{Pruebas automáticas del análisis.} \archivo{python/tests/test\_analisis.py} tiene 39
+pruebas (unos 40\,s):
+\begin{lstlisting}[language=bash]
+cd ~/NetBeansProjects/Interactive_Moss
+~/anaconda3/bin/python -m pytest python/tests -q
+# con los espectros reales (si no, esas pruebas se saltan):
+MOSS_ESPECTROS="/ruta/a/los/espectros" ~/anaconda3/bin/python -m pytest python/tests -q
+\end{lstlisting}
+Cubren la calibración con $\alpha$-Fe (con una no linealidad simulada), el plegado por
+simetría, las incertidumbres, la referencia, la escala y la temperatura libres, el filtro por
+fórmula, la razón de áreas, las huellas a otra temperatura (con los datos del Mössbauer Mineral
+Handbook), las distribuciones, los isótopos ($^{119}$Sn), el refinamiento y la comparación.
+Los espectros de prueba se calculan con Nexus, de forma independiente del modelo rápido. Las
+que necesitan Nexus se saltan si no está instalado.
+
+\textbf{Comprobaciones manuales de la simulación.} No hay pruebas automáticas de la parte de
+simulación (Java y el subcomando \texttt{espectro}). Las comprobaciones hechas en la revisión fueron:
 \begin{itemize}
   \item Compilación sin errores (\texttt{javac -{}-release 25}).
   \item \clase{FisicaMossbauer} contra \texttt{nexus.theory}: diferencias $<10^{-7}$.
@@ -2220,7 +2718,8 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
 %======================================================================
 \section{Problemas conocidos y pendientes}
 \begin{itemize}
-  \item Los instaladores de \archivo{dist/} son anteriores a todas las mejoras de la revisión.
+  \item Los instaladores de \archivo{dist/} son anteriores a todas las mejoras de la revisión,
+    incluido el análisis de espectros.
     Al regenerarlos hay que subir la versión (\texttt{-Version}) para que el instalador de
     Windows actualice una instalación existente.
   \item No se ha comprobado que \texttt{nexus.theory.\allowbreak LambMoessbauerDebye} exista en
@@ -2238,10 +2737,15 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
     un factor sobre la anchura natural (1 = sin ensanchamiento).
   \item \textbf{Ventana interactiva sin forma de onda}: recibe el intervalo de velocidades,
     pero usa siempre 512 velocidades uniformes; no simula el transductor ni el plegado.
-  \item \textbf{Fórmulas duplicadas}: los controles físicos de la ventana interactiva repiten
-    en Python las fórmulas de \clase{FisicaMossbauer} y la lógica de \clase{ControlesFisicos}
-    (sección~\ref{sec:fisica}). Si se cambian en un lado y no en el otro, las dos ventanas
-    darán espectros distintos con los mismos controles.
+  \item \textbf{Fórmulas duplicadas}: las de \clase{FisicaMossbauer} están también en
+    \archivo{fisica.py} (una sola copia en Python desde la fase 2 del análisis), y la lógica de
+    \clase{ControlesFisicos}, en \archivo{InteractiveSpectrum.py}. Si se cambian en un lado y no
+    en el otro, las dos ventanas darán espectros distintos con los mismos controles.
+  \item \textbf{Análisis de espectros}: modelo de absorbente delgado (las áreas no dan la
+    cantidad: para eso, el refinamiento); 11 huellas; QS constante con la temperatura; solo
+    isótopos $1/2\rightarrow3/2$; sin la corrección por spline de Recoil; la primera mitad del
+    espectro se toma como la rama que sube; en el refinamiento, la textura y la forma de las
+    distribuciones quedan fijas. \texttt{ISO} es estado global de \archivo{analisis.py}.
   \item \textbf{Transductor simplificado}: la frecuencia solo fija $v_\text{max}$ y el tiempo
     por canal mostrado; no hay respuesta mecánica, vibraciones ni tiempo muerto. La onda
     cuadrada se calcula como velocidad constante por pasos, pero $v_\text{max} = 4Af$ es la
