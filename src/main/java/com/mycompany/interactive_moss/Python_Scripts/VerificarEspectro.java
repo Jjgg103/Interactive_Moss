@@ -123,7 +123,80 @@ public final class VerificarEspectro {
         }
     }
 
+    /** Un sitio refinado con Nexus (σ: error del ajuste, NaN si el parámetro no se ajustó). */
+    public record SitioRefinado(int componente, String tipo, double isomerShift, double sIsomerShift,
+                                double qs, double sQs, double campo, double sCampo,
+                                double ensanchamiento, double sEnsanchamiento, double peso) {}
+
+    /**
+     * Una fase de la muestra refinada: una capa de Nexus. fraccion: parte del hierro de la
+     * muestra en esta fase (por su espesor). composicionFiable: el material es el real (de Nexus
+     * o de la fórmula y densidad de la huella); si no, la fracción es aproximada.
+     */
+    public record FaseRefinada(String nombre, String materialNexus, double fraccion, double sFraccion,
+                               double espesor, double sEspesor, boolean composicionFiable, double lambMoessbauer,
+                               List<SitioRefinado> sitios) {}
+
+    /** Resultado de "moss_engine refinar": velocidades reales, datos, ajuste y curva de cada fase sola. */
+    public record Refinamiento(double chi2Reducido, int parametros, double segundos, double escala,
+                               double referencia, double temperatura, double[] velocidades, double[] datos,
+                               double[] ajuste, double[][] curvas, List<FaseRefinada> fases) {}
+
     private VerificarEspectro() {}
+
+    /**
+     * Refina con Nexus el candidato hipotesis (desde 1; 0 = ninguno) de la descomposición modelo
+     * (desde 1), con los mismos datos experimentales que la verificación. Bloquea: llamar fuera del EDT.
+     */
+    public static Refinamiento refinar(File archivo, List<String> datosExperimentales, int modelo, int hipotesis,
+                                       String nombre) throws IOException, InterruptedException {
+        Path datos = Configuracion.archivoTrabajo(nombre + ".txt");
+        Path informe = Configuracion.archivoTrabajo(nombre + "_informe.txt");
+        List<String> comando = Configuracion.comandoMotor();
+        comando.addAll(List.of("refinar", "--archivo", archivo.getAbsolutePath(), "--isotopo", ISOTOPO,
+                "--modelo", String.valueOf(modelo), "--hipotesis", String.valueOf(hipotesis),
+                "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
+        comando.addAll(datosExperimentales);
+        comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
+        EjecutarPython.ejecutar(comando);
+
+        String[] general = null;
+        List<String[]> fases = new ArrayList<>();
+        Map<Integer, List<SitioRefinado>> sitios = new HashMap<>();
+        for (String linea : Files.readAllLines(informe, StandardCharsets.UTF_8)) {
+            int igual = linea.indexOf('=');
+            if (igual < 0) continue;
+            String[] c = linea.substring(igual + 1).split(";", -1);
+            switch (linea.substring(0, igual)) {
+                case "refinado" -> general = c;
+                case "fase" -> fases.add(c);
+                // fase;componente;tipo;IS;σ;QS;σ;B;σ;ensanchamiento;σ;peso
+                case "sitio" -> sitios.computeIfAbsent(Integer.parseInt(c[0]), k -> new ArrayList<>()).add(
+                        new SitioRefinado(Integer.parseInt(c[1]) - 1, c[2], numero(c[3]), numero(c[4]), numero(c[5]),
+                                numero(c[6]), numero(c[7]), numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11])));
+                default -> { }
+            }
+        }
+        if (general == null) throw new IOException("El motor no devolvió el refinamiento");
+        // nombre;material_nexus;fracción;σ;espesor;σ;fiable;f
+        List<FaseRefinada> lista = new ArrayList<>();
+        for (int j = 0; j < fases.size(); j++) {
+            String[] f = fases.get(j);
+            lista.add(new FaseRefinada(f[0], f[1], numero(f[2]), numero(f[3]), numero(f[4]), numero(f[5]),
+                    "si".equals(f[6]), numero(f[7]), sitios.getOrDefault(j + 1, List.of())));
+        }
+        List<String> lineas = Files.readAllLines(datos, StandardCharsets.UTF_8);
+        int n = lineas.size() - 1, columnas = 3 + lista.size();
+        double[][] tabla = new double[columnas][n];
+        for (int i = 0; i < n; i++) {
+            String[] partes = lineas.get(i + 1).trim().split("\\s+");
+            for (int j = 0; j < columnas; j++) tabla[j][i] = Double.parseDouble(partes[j]);
+        }
+        double[][] curvas = new double[lista.size()][];
+        for (int j = 0; j < curvas.length; j++) curvas[j] = tabla[3 + j];
+        return new Refinamiento(numero(general[0]), Integer.parseInt(general[1]), numero(general[2]), numero(general[3]),
+                numero(general[4]), numero(general[5]), tabla[0], tabla[1], tabla[2], curvas, lista);
+    }
 
     /**
      * Bloquea hasta que termina el motor: llamar fuera del EDT. datosExperimentales: argumentos

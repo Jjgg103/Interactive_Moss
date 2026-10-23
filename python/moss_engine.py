@@ -8,6 +8,7 @@
 #   interactivo  Abre la ventana interactiva (sliders + ajuste)
 #   solapar      Calcula el espectro de una muestra con varias fases (aleación) y el de cada fase
 #   verificar    Descompone un espectro experimental y lo compara con las huellas de los materiales
+#   refinar      Ajusta con Nexus un candidato de la verificación (fracción de cada fase)
 #   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt
 #                y DebyeMateriales.txt con lo que ofrece Nexus
 #
@@ -194,6 +195,11 @@ def comando_verificar(args):
     analisis.comando_verificar(args)
 
 
+def comando_refinar(args):
+    import refinar
+    refinar.comando_refinar(args)
+
+
 def comando_interactivo(args):
     import InteractiveSpectrum
     InteractiveSpectrum.iniciar(args)
@@ -258,6 +264,34 @@ def comando_listar(args):
             iso = getattr(nx.lib.moessbauer, isotopo)
             theta = brentq(lambda t: theory.LambMoessbauerDebye(300.0, t, iso.energy, iso.mass) - f_lm, 5.0, 5000.0)
             f.write(f"{nombre}={theta:.1f}\n")
+
+
+def argumentos_verificar(p):
+    """Argumentos comunes de "verificar" y "refinar" (el espectro y los datos experimentales)."""
+    p.add_argument("--archivo", required=True, help="Espectro: velocidad e intensidad, o cuentas por canal")
+    # Calibración de un espectro por canal (una de las tres)
+    p.add_argument("--calibracion-alfa-fe", help="Espectro de α-Fe por canal medido con el mismo transductor")
+    p.add_argument("--calibracion", help="Calibración de Recoil (.cal)")
+    p.add_argument("--velocidad-max", type=float, help="Velocidad máxima del transductor (mm/s), onda triangular")
+    p.add_argument("--plegado", type=float, help="Canal de la velocidad máxima (desde 0); sin él se busca por simetría")
+    # Datos experimentales: sin el argumento, libres (se ajustan)
+    p.add_argument("--referencia-is", type=float, default=0.0,
+                   help="mm/s que se suman al IS para tenerlo respecto al α-Fe (p. ej. 0.114 con fuente en Rh)")
+    p.add_argument("--referencia-is-libre", action="store_true", help="Ajustar la referencia del IS con la biblioteca")
+    p.add_argument("--escala-min", type=float, default=1.0,
+                   help="Escala de velocidad (velocidad real = k · medida): mínimo de k; igual al máximo = conocida")
+    p.add_argument("--escala-max", type=float, default=1.0, help="Máximo de k")
+    p.add_argument("--formula", help="Fórmula química o elementos de la muestra: descarta materiales con otros elementos")
+    p.add_argument("--temperatura", type=float, default=295.0, help="Temperatura de la medida (K)")
+    p.add_argument("--temperatura-libre", action="store_true", help="Ajustar la temperatura con la biblioteca")
+    p.add_argument("--carpeta-datos", help="Carpeta con DebyeMateriales.txt y MagnetismoMateriales.txt "
+                   "(por defecto, la del primer archivo de huellas)")
+    p.add_argument("--anchura-min", type=float, help="Anchura mínima de las líneas (mm/s)")
+    p.add_argument("--pendiente", type=float, help="Pendiente de la línea base fija (por mm/s)")
+    p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")
+    p.add_argument("--isotopo", default="Fe57")
+    p.add_argument("--salida-datos", default="Verificacion.txt")
+    p.add_argument("--salida-informe", default="Verificacion_informe.txt")
 
 
 def main():
@@ -332,31 +366,14 @@ def main():
     p.set_defaults(func=comando_solapar)
 
     p = sub.add_parser("verificar", help="Verificar si un espectro experimental coincide con materiales conocidos")
-    p.add_argument("--archivo", required=True, help="Espectro: velocidad e intensidad, o cuentas por canal")
-    # Calibración de un espectro por canal (una de las tres)
-    p.add_argument("--calibracion-alfa-fe", help="Espectro de α-Fe por canal medido con el mismo transductor")
-    p.add_argument("--calibracion", help="Calibración de Recoil (.cal)")
-    p.add_argument("--velocidad-max", type=float, help="Velocidad máxima del transductor (mm/s), onda triangular")
-    p.add_argument("--plegado", type=float, help="Canal de la velocidad máxima (desde 0); sin él se busca por simetría")
-    # Datos experimentales: sin el argumento, libres (se ajustan)
-    p.add_argument("--referencia-is", type=float, default=0.0,
-                   help="mm/s que se suman al IS para tenerlo respecto al α-Fe (p. ej. 0.114 con fuente en Rh)")
-    p.add_argument("--referencia-is-libre", action="store_true", help="Ajustar la referencia del IS con la biblioteca")
-    p.add_argument("--escala-min", type=float, default=1.0,
-                   help="Escala de velocidad (velocidad real = k · medida): mínimo de k; igual al máximo = conocida")
-    p.add_argument("--escala-max", type=float, default=1.0, help="Máximo de k")
-    p.add_argument("--formula", help="Fórmula química o elementos de la muestra: descarta materiales con otros elementos")
-    p.add_argument("--temperatura", type=float, default=295.0, help="Temperatura de la medida (K)")
-    p.add_argument("--temperatura-libre", action="store_true", help="Ajustar la temperatura con la biblioteca")
-    p.add_argument("--carpeta-datos", help="Carpeta con DebyeMateriales.txt y MagnetismoMateriales.txt "
-                   "(por defecto, la del primer archivo de huellas)")
-    p.add_argument("--anchura-min", type=float, help="Anchura mínima de las líneas (mm/s)")
-    p.add_argument("--pendiente", type=float, help="Pendiente de la línea base fija (por mm/s)")
-    p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")
-    p.add_argument("--isotopo", default="Fe57")
-    p.add_argument("--salida-datos", default="Verificacion.txt")
-    p.add_argument("--salida-informe", default="Verificacion_informe.txt")
+    argumentos_verificar(p)
     p.set_defaults(func=comando_verificar)
+
+    p = sub.add_parser("refinar", help="Refinar con Nexus un candidato de la verificación")
+    argumentos_verificar(p)
+    p.add_argument("--modelo", type=int, default=1, help="Descomposición (1 = la mejor)")
+    p.add_argument("--hipotesis", type=int, default=1, help="Candidato (1 = el más probable; 0 = ninguno)")
+    p.set_defaults(func=comando_refinar)
 
     p = sub.add_parser("listar", help="Generar los archivos de datos que lee la interfaz Java")
     p.add_argument("--carpeta", default=".")

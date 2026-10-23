@@ -62,6 +62,8 @@ public class VentanaEspectroCargado extends JInternalFrame {
 
     private final JButton botonVerificar = new JButton("Verificar (" + VerificarEspectro.ISOTOPO + ")");
     private final JButton botonAnadir = new JButton("Añadir a la biblioteca...");
+    private final JButton botonRefinar = new JButton("Refinar con Nexus");
+    private List<String> argumentosUltimos = List.of();   // datos experimentales de la última verificación
     private final JComboBox<String> comboModelo = new JComboBox<>();
     private final JLabel lblModelo = new JLabel("Descomposición:");
     private final JLabel lblEstado = new JLabel(" ");
@@ -141,7 +143,16 @@ public class VentanaEspectroCargado extends JInternalFrame {
         JPanel cabecera = new JPanel(new BorderLayout(8, 2));
         cabecera.add(lblVeredicto, BorderLayout.NORTH);
         cabecera.add(lblDetalle, BorderLayout.CENTER);
-        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        botonRefinar.setToolTipText("Ajusta el candidato elegido con el cálculo completo de Nexus "
+                + "(saturación, forma real de las líneas) y da la fracción de hierro en cada fase");
+        botonRefinar.addActionListener(e -> refinar());
+        botonRefinar.setEnabled(false);
+        JPanel botones = new JPanel();
+        botones.setLayout(new javax.swing.BoxLayout(botones, javax.swing.BoxLayout.Y_AXIS));
+        botonRefinar.setAlignmentX(1f);
+        botonAnadir.setAlignmentX(1f);
+        botones.add(botonRefinar);
+        botones.add(javax.swing.Box.createVerticalStrut(4));
         botones.add(botonAnadir);
         cabecera.add(botones, BorderLayout.EAST);
         JPanel abajo = new JPanel(new BorderLayout(4, 4));
@@ -217,6 +228,8 @@ public class VentanaEspectroCargado extends JInternalFrame {
         }
         botonVerificar.setEnabled(false);
         botonAnadir.setEnabled(false);
+        botonRefinar.setEnabled(false);
+        argumentosUltimos = argumentos;
         lblEstado.setText("Verificando...");
         new SwingWorker<VerificarEspectro.Resultado, Void>() {
             @Override
@@ -364,6 +377,10 @@ public class VentanaEspectroCargado extends JInternalFrame {
         lblDetalle.setText("<html>" + String.join("<br>", lineas) + "</html>");
         String motivo = motivoSinEscala(hip);
         botonAnadir.setEnabled(sinIdentificar > 0 && motivo == null);
+        botonRefinar.setEnabled(motivo == null && !m.componentes().isEmpty());
+        botonRefinar.setToolTipText(motivo != null ? "No disponible: " + motivo
+                : "Ajusta " + (hip != null ? "el candidato elegido" : "los componentes") + " con el cálculo completo de "
+                + "Nexus (saturación, forma real de las líneas) y da la fracción de hierro en cada fase");
         botonAnadir.setToolTipText(motivo != null ? "No disponible: " + motivo
                 : "Guarda los componentes sin identificar como un material nuevo de la biblioteca");
         // Que el texto y las tablas quepan: el gráfico se queda con el resto
@@ -415,6 +432,51 @@ public class VentanaEspectroCargado extends JInternalFrame {
         }
         for (String a : ultimo.avisos()) lineas.add("⚠ " + a);
         return lineas;
+    }
+
+    // Refinamiento con Nexus del candidato elegido, en otra ventana del escritorio
+    private void refinar() {
+        if (ultimo == null) return;
+        int modelo = Math.max(0, comboModelo.getSelectedIndex()) + 1;
+        Hipotesis hip = hipotesisElegida();
+        int hipotesis = hip == null ? 0 : modeloElegido().hipotesis().indexOf(hip) + 1;
+        String titulo = archivo.getName() + (hip == null ? " (sin candidato)" : " — " + String.join(" + ", hip.materiales()));
+        botonRefinar.setEnabled(false);
+        botonVerificar.setEnabled(false);
+        lblEstado.setText("Refinando con Nexus...");
+        List<String> argumentos = argumentosUltimos;
+        new SwingWorker<VerificarEspectro.Refinamiento, Void>() {
+            @Override
+            protected VerificarEspectro.Refinamiento doInBackground() throws Exception {
+                return VerificarEspectro.refinar(archivo, argumentos, modelo, hipotesis, "Refinamiento_" + numero);
+            }
+
+            @Override
+            protected void done() {
+                botonRefinar.setEnabled(true);
+                botonVerificar.setEnabled(true);
+                lblEstado.setText(" ");
+                try {
+                    VentanaRefinamiento v = new VentanaRefinamiento(titulo, get());
+                    javax.swing.JDesktopPane escritorio = getDesktopPane();
+                    if (escritorio != null) {
+                        int w = (int) (escritorio.getWidth() * 0.75), h = (int) (escritorio.getHeight() * 0.8);
+                        v.setBounds(getX() + 30, getY() + 30, Math.max(w, 500), Math.max(h, 400));
+                        escritorio.add(v);
+                        v.setVisible(true);
+                        v.setSelected(true);
+                    }
+                } catch (ExecutionException ex) {
+                    JOptionPane.showMessageDialog(VentanaEspectroCargado.this,
+                            "No se pudo refinar con Nexus:\n" + ex.getCause().getMessage(),
+                            "Refinar con Nexus", JOptionPane.ERROR_MESSAGE);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (java.beans.PropertyVetoException ex) {
+                    // la ventana no quiso activarse: se deja como está
+                }
+            }
+        }.execute();
     }
 
     /**

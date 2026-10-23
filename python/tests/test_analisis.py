@@ -274,6 +274,42 @@ def test_distribucion_de_campo_simulada_con_nexus(tmp_path):
     assert materiales(mejor) == {"hematita"}
 
 
+# ---------------------------------------------------------------- Refinamiento con Nexus
+
+def test_composicion_de_formula():
+    import refinar
+    assert refinar.composicion("C34H32FeN4O4") == [["C", 34.0], ["H", 32.0], ["Fe", 1.0], ["N", 4.0], ["O", 4.0]]
+    assert refinar.composicion("Ni80Fe20") == [["Ni", 80.0], ["Fe", 20.0]]
+
+
+def test_textura_a_orientacion_de_nexus():
+    import refinar
+    assert refinar.orientacion("doblete", {"razon": 1.0})[0] == {"isotropic": True}
+    angulos, signo = refinar.orientacion("doblete", {"razon": 0.7})
+    assert not angulos["isotropic"] and signo == -1.0          # la línea intensa a la izquierda
+    angulos, _ = refinar.orientacion("sextete", {"razon23": 3.5})
+    assert angulos["magnetic_theta"] == angulos["quadrupole_beta"]
+
+
+def test_refinamiento_recupera_la_fraccion_de_cada_fase(tmp_path):
+    nx = pytest.importorskip("nexus")
+    import refinar
+    v, y = espectro_nexus([FE, HEMATITA_NX], 10)
+    vel, y, s, _ = a.preparar(guardar(tmp_path / "e.txt", v, y))
+    opc = a.Opciones()
+    mejor, _ = a.descomponer(vel, y, s, opc)
+    a.incertidumbres(vel, y, s, mejor, opc)
+    usados = a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc)
+    r = refinar.refinar(vel, y, s, mejor, mejor.hipotesis[0], usados, opc)
+    # Fracción real de hierro en el α-Fe: 1500 nm de Fe frente a 3000 nm de Fe2O3
+    fe, he = nx.lib.material.Fe, nx.lib.material.Fe2O3
+    n_fe = fe.isotope_number_density / fe.abundance.value * 1500
+    n_he = he.isotope_number_density / he.abundance.value * 3000
+    nombres = [f["nombre"] for f in r["fases"]]
+    assert r["fracciones"][nombres.index("alfa-Fe")] == pytest.approx(n_fe / (n_fe + n_he), abs=0.01)
+    assert r["chi2_reducido"] < 1.2
+
+
 # ---------------------------------------------------------------- Espectros reales (opcional)
 
 ESPECTROS = os.environ.get("MOSS_ESPECTROS")
