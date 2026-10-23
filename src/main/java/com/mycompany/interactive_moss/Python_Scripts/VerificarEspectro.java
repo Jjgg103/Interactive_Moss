@@ -27,15 +27,19 @@ public final class VerificarEspectro {
     private static final String HUELLAS_USUARIO = "HuellasUsuario.txt";
 
     /**
-     * Un componente del ajuste, con su desviación típica (s...). qs es el desdoblamiento del
-     * doblete o el 2ε del sextete; qs y campo son NaN si no aplican. El IS ya está respecto al
-     * α-Fe. material y materialNexus son null si no coincide con ninguna huella; probabilidad
-     * es la de la prueba χ² de la coincidencia.
+     * Un componente del ajuste, con su desviación típica (s...), tal como se mide: sin la escala
+     * de velocidad k ni la referencia del IS δ, que dependen de la hipótesis (ver enEscala).
+     * qs es el desdoblamiento del doblete o el 2ε del sextete; qs y campo son NaN si no aplican.
      */
     public record Componente(String tipo, double isomerShift, double sIsomerShift, double qs, double sQs,
                              double campo, double sCampo, double anchura, double sAnchura,
-                             double fraccion, double sFraccion,
-                             String material, int sitio, String materialNexus, double probabilidad) {
+                             double fraccion, double sFraccion) {
+        /** Los valores reales con la escala k y la referencia δ: IS → k·IS + δ; QS, B y Γ → k·valor. */
+        public Componente enEscala(double k, double delta) {
+            return new Componente(tipo, k * isomerShift + delta, k * sIsomerShift, k * qs, k * sQs,
+                    k * campo, k * sCampo, k * anchura, k * sAnchura, fraccion, sFraccion);
+        }
+
         /** El sitio en el formato de las huellas: "singlete IS", "doblete IS QS" o "sextete IS 2ε B". */
         public String huella() {
             return switch (tipo) {
@@ -46,20 +50,47 @@ public final class VerificarEspectro {
         }
     }
 
+    /** Un componente explicado por un sitio de un material, con la probabilidad de la coincidencia. */
+    public record Asignacion(String material, int sitio, String materialNexus, double probabilidad) {}
+
+    /**
+     * Una hipótesis: materiales de la biblioteca que explican el espectro, con la escala k y la
+     * referencia δ ajustadas (o las conocidas). probabilidad es NaN si no hay grados de libertad
+     * para confirmarla (veredicto "indeterminado"). asignaciones: componente (desde 0) → sitio.
+     */
+    public record Hipotesis(String veredicto, String confianza, double probabilidad, int gradosLibertad,
+                            double escala, double sEscala, double referencia, double sReferencia,
+                            List<String> materiales, Map<Integer, Asignacion> asignaciones) {}
+
     /**
      * Una descomposición. deltaBic: BIC respecto a la mejor (0 en la mejor). datos y ajuste están
-     * normalizados por su línea base; curvas[i] es la transmisión del componente i.
+     * normalizados por su línea base; curvas[i] es la transmisión del componente i. hipotesis:
+     * de la más a la menos probable (vacía si nada de la biblioteca encaja).
      */
-    public record Modelo(double deltaBic, double chi2Reducido, String veredicto, double referenciaIs,
-                         double[] datos, double[] ajuste, double[][] curvas, List<Componente> componentes) {}
+    public record Modelo(double deltaBic, double chi2Reducido, String veredicto, String confianza,
+                         double[] datos, double[] ajuste, double[][] curvas, List<Componente> componentes,
+                         List<Hipotesis> hipotesis) {}
 
     /**
      * modelos.get(0) es la mejor descomposición; las demás, alternativas casi igual de buenas.
-     * info: lo que se hizo con los datos experimentales (calibracion, plegado, referencia_is...).
+     * velocidades: las medidas, sin la escala k. info: lo que se hizo con los datos
+     * experimentales (calibracion, plegado, escala, referencia_is...).
      */
-    public record Resultado(int numMateriales, double[] velocidades, List<Modelo> modelos,
+    public record Resultado(int numMateriales, int descartados, double[] velocidades, List<Modelo> modelos,
                             Map<String, String> info, List<String> avisos) {
         public Modelo mejor() { return modelos.get(0); }
+
+        /** La escala de velocidad es un dato conocido (k fijo). */
+        public boolean escalaConocida() {
+            String[] e = info.getOrDefault("escala", "1;1").split(";");
+            return e[0].equals(e[1]);
+        }
+
+        /** Referencia del IS conocida, o NaN si es libre. */
+        public double referenciaConocida() {
+            String[] r = info.getOrDefault("referencia_is", "0;fija").split(";", -1);
+            return "libre".equals(r[1]) ? Double.NaN : Double.parseDouble(r[0]);
+        }
     }
 
     private VerificarEspectro() {}
@@ -87,13 +118,17 @@ public final class VerificarEspectro {
         return Configuracion.archivoTrabajo(HUELLAS_USUARIO);
     }
 
-    /** Añade un material a la biblioteca del usuario con los sitios dados. */
-    public static String anadirHuella(String nombreMaterial, List<Componente> sitios) throws IOException {
+    /**
+     * Añade un material a la biblioteca del usuario con los sitios dados (ya en la escala real)
+     * y su fórmula química (vacía si no se conoce).
+     */
+    public static String anadirHuella(String nombreMaterial, List<Componente> sitios, String formula) throws IOException {
         StringBuilder linea = new StringBuilder(nombreMaterial).append(" = - ; ").append(ISOTOPO).append(" ; ");
         for (int i = 0; i < sitios.size(); i++) {
             if (i > 0) linea.append(" | ");
             linea.append(sitios.get(i).huella());
         }
+        if (formula != null && !formula.isBlank()) linea.append(" ; ").append(formula.trim());
         Path ruta = archivoUsuario();
         if (!Files.exists(ruta)) {
             Files.writeString(ruta, "# Huellas añadidas desde Interactive_Moss (mismo formato que HuellasMateriales.txt)\n",
@@ -104,22 +139,35 @@ public final class VerificarEspectro {
     }
 
     private static Resultado leer(Path archivoDatos, Path archivoInforme) throws IOException {
-        int materiales = 0;
+        int materiales = 0, descartados = 0;
         Map<String, String> info = new LinkedHashMap<>();
         List<String> avisos = new ArrayList<>();
         List<String[]> modelos = new ArrayList<>();
         Map<Integer, List<Componente>> componentes = new HashMap<>();
+        Map<Integer, List<String[]>> hipotesis = new HashMap<>();
+        Map<String, Map<Integer, Asignacion>> asignaciones = new HashMap<>();   // "k;h" → asignaciones
         for (String linea : Files.readAllLines(archivoInforme, StandardCharsets.UTF_8)) {
             int igual = linea.indexOf('=');
             if (igual < 0) continue;
             String clave = linea.substring(0, igual), valor = linea.substring(igual + 1);
             switch (clave) {
                 case "materiales" -> materiales = Integer.parseInt(valor);
+                case "descartados_formula" -> descartados = Integer.parseInt(valor);
                 case "aviso" -> avisos.add(valor);
                 case "modelo" -> modelos.add(valor.split(";", -1));
                 case "componente" -> {
                     String[] c = valor.split(";", -1);
                     componentes.computeIfAbsent(Integer.parseInt(c[0]), k -> new ArrayList<>()).add(componente(c));
+                }
+                case "hipotesis" -> {
+                    String[] h = valor.split(";", -1);
+                    hipotesis.computeIfAbsent(Integer.parseInt(h[0]), k -> new ArrayList<>()).add(h);
+                }
+                case "asignacion" -> {
+                    // k;h;componente (desde 1);material;sitio;material_nexus;probabilidad
+                    String[] a = valor.split(";", -1);
+                    asignaciones.computeIfAbsent(a[0] + ";" + a[1], k -> new LinkedHashMap<>()).put(Integer.parseInt(a[2]) - 1,
+                            new Asignacion(a[3], Integer.parseInt(a[4]), a[5], Double.parseDouble(a[6])));
                 }
                 default -> info.put(clave, valor);
             }
@@ -147,20 +195,24 @@ public final class VerificarEspectro {
             List<Componente> comps = componentes.getOrDefault(k, List.of());
             double[][] curvas = new double[comps.size()][];
             for (int i = 0; i < curvas.length; i++) curvas[i] = columnas.get("m" + k + "c" + (i + 1));
-            lista.add(new Modelo(Double.parseDouble(m[1]), Double.parseDouble(m[2]), m[3], Double.parseDouble(m[4]),
-                    columnas.get("datos" + k), columnas.get("ajuste" + k), curvas, comps));
+            // hipotesis=k;h;veredicto;confianza;probabilidad;gl;escala;σ;referencia;σ;materiales (separados por +)
+            List<Hipotesis> hips = new ArrayList<>();
+            for (String[] h : hipotesis.getOrDefault(k, List.of())) {
+                hips.add(new Hipotesis(h[2], h[3], numero(h[4]), Integer.parseInt(h[5]), numero(h[6]), numero(h[7]),
+                        numero(h[8]), numero(h[9]), List.of(h[10].split("\\+")),
+                        asignaciones.getOrDefault(h[0] + ";" + h[1], Map.of())));
+            }
+            lista.add(new Modelo(Double.parseDouble(m[1]), Double.parseDouble(m[2]), m[3], m[4],
+                    columnas.get("datos" + k), columnas.get("ajuste" + k), curvas, comps, hips));
         }
         if (lista.isEmpty()) throw new IOException("El motor no devolvió ninguna descomposición");
-        return new Resultado(materiales, columnas.get("velocidad"), lista, info, avisos);
+        return new Resultado(materiales, descartados, columnas.get("velocidad"), lista, info, avisos);
     }
 
-    // k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;material;sitio;material_nexus;probabilidad
+    // k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ
     private static Componente componente(String[] c) {
-        boolean coincide = !c[12].isEmpty();
         return new Componente(c[1], numero(c[2]), numero(c[3]), numero(c[4]), numero(c[5]), numero(c[6]), numero(c[7]),
-                numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11]),
-                coincide ? c[12] : null, coincide ? Integer.parseInt(c[13]) : 0, coincide ? c[14] : null,
-                coincide ? numero(c[15]) : Double.NaN);
+                numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11]));
     }
 
     private static double numero(String s) {

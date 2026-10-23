@@ -4,7 +4,9 @@ import com.mycompany.interactive_moss.Python_Scripts.GraficoAjuste;
 import com.mycompany.interactive_moss.Python_Scripts.GraficoSolapamiento;
 import com.mycompany.interactive_moss.Python_Scripts.SpectrumPanel;
 import com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro;
+import com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro.Asignacion;
 import com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro.Componente;
+import com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro.Hipotesis;
 import com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro.Modelo;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -32,6 +34,8 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
 
@@ -43,11 +47,14 @@ import javax.swing.table.DefaultTableModel;
  * A la izquierda, los datos experimentales (PanelDatosExperimentales): lo que no se conozca se
  * deja libre. «Verificar» comprueba si el espectro se explica con los materiales de la
  * biblioteca (ver VerificarEspectro); si hay descomposiciones alternativas casi igual de
- * buenas, se pueden ver todas. Lo que no coincide se puede añadir a la biblioteca.
+ * buenas, se pueden ver todas. Los materiales que podrían explicar el espectro se muestran como
+ * candidatos ordenados por probabilidad, con la confianza que permiten los datos conocidos.
+ * Lo que no coincide se puede añadir a la biblioteca.
  */
 public class VentanaEspectroCargado extends JInternalFrame {
     private static final AtomicInteger contador = new AtomicInteger();
-    private static final Color VERDE = new Color(0, 130, 60), NARANJA = new Color(200, 110, 0), ROJO = new Color(190, 30, 30);
+    private static final Color VERDE = new Color(0, 130, 60), NARANJA = new Color(200, 110, 0), ROJO = new Color(190, 30, 30),
+            GRIS = new Color(90, 90, 90);
 
     private final File archivo;
     private final int numero = contador.incrementAndGet();
@@ -66,6 +73,12 @@ public class VentanaEspectroCargado extends JInternalFrame {
         @Override public boolean isCellEditable(int fila, int columna) { return false; }
         @Override public Class<?> getColumnClass(int columna) { return columna == 0 ? Icon.class : Object.class; }
     };
+    private final DefaultTableModel modeloCandidatos = new DefaultTableModel(
+            new Object[] {"#", "Materiales", "Prob.", "g.l.", "Escala k", "Referencia δ (mm/s)", "Confianza"}, 0) {
+        @Override public boolean isCellEditable(int fila, int columna) { return false; }
+    };
+    private final JTable tablaCandidatos = new JTable(modeloCandidatos);
+    private final JLabel lblCandidatos = new JLabel();
     private final JPanel panelCentro = new JPanel(new BorderLayout());
     private final JSplitPane panelResultado;
     private VerificarEspectro.Resultado ultimo;
@@ -105,7 +118,25 @@ public class VentanaEspectroCargado extends JInternalFrame {
         tabla.getColumnModel().getColumn(8).setPreferredWidth(45);
         tabla.setRowSelectionAllowed(false);
         JScrollPane scrollTabla = new JScrollPane(tabla);
-        scrollTabla.setPreferredSize(new java.awt.Dimension(600, 100));
+        scrollTabla.setPreferredSize(new java.awt.Dimension(600, 80));
+        // Candidatos: elegir uno muestra sus materiales y su escala en la tabla de componentes
+        tablaCandidatos.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        tablaCandidatos.getColumnModel().getColumn(0).setMaxWidth(28);
+        tablaCandidatos.getColumnModel().getColumn(1).setPreferredWidth(200);
+        tablaCandidatos.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) mostrarHipotesis();
+        });
+        JScrollPane scrollCandidatos = new JScrollPane(tablaCandidatos);
+        scrollCandidatos.setPreferredSize(new java.awt.Dimension(600, 75));
+        lblCandidatos.setFont(lblCandidatos.getFont().deriveFont(java.awt.Font.BOLD, lblCandidatos.getFont().getSize() - 1f));
+        JPanel tablas = new JPanel();
+        tablas.setLayout(new javax.swing.BoxLayout(tablas, javax.swing.BoxLayout.Y_AXIS));
+        JLabel lblComponentes = new JLabel("Componentes");
+        lblComponentes.setFont(lblCandidatos.getFont());
+        for (javax.swing.JComponent c : new javax.swing.JComponent[] {lblCandidatos, scrollCandidatos, lblComponentes, scrollTabla}) {
+            c.setAlignmentX(0f);
+            tablas.add(c);
+        }
         lblVeredicto.setFont(lblVeredicto.getFont().deriveFont(java.awt.Font.BOLD));
         JPanel cabecera = new JPanel(new BorderLayout(8, 2));
         cabecera.add(lblVeredicto, BorderLayout.NORTH);
@@ -116,7 +147,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         JPanel abajo = new JPanel(new BorderLayout(4, 4));
         abajo.setBorder(BorderFactory.createEmptyBorder(4, 8, 6, 8));
         abajo.add(cabecera, BorderLayout.NORTH);
-        abajo.add(scrollTabla, BorderLayout.CENTER);
+        abajo.add(tablas, BorderLayout.CENTER);
         panelResultado = new JSplitPane(JSplitPane.VERTICAL_SPLIT, grafico, abajo);
         panelResultado.setResizeWeight(0.65);
 
@@ -126,7 +157,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         scrollDatos.getVerticalScrollBar().setUnitIncrement(12);
         JSplitPane division = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollDatos, panelCentro);
         division.setResizeWeight(0);
-        division.setDividerLocation(275);
+        division.setDividerLocation(300);
 
         add(barra, BorderLayout.NORTH);
         add(division, BorderLayout.CENTER);
@@ -237,22 +268,54 @@ public class VentanaEspectroCargado extends JInternalFrame {
         return ultimo.modelos().get(Math.min(k, ultimo.modelos().size() - 1));
     }
 
+    // La hipótesis elegida en la tabla de candidatos, o null si no hay ninguna
+    private Hipotesis hipotesisElegida() {
+        List<Hipotesis> hs = modeloElegido().hipotesis();
+        if (hs.isEmpty()) return null;
+        int fila = tablaCandidatos.getSelectedRow();
+        return hs.get(fila < 0 || fila >= hs.size() ? 0 : fila);
+    }
+
     private void mostrarModelo() {
         if (ultimo == null) return;
         Modelo m = modeloElegido();
-        grafico.setModelo(ultimo.velocidades(), m);
+        modeloCandidatos.setRowCount(0);
+        for (int h = 0; h < m.hipotesis().size(); h++) {
+            Hipotesis hip = m.hipotesis().get(h);
+            modeloCandidatos.addRow(new Object[] {
+                h + 1, String.join(" + ", hip.materiales()),
+                Double.isNaN(hip.probabilidad()) ? "—" : String.format("%.0f %%", 100 * hip.probabilidad()),
+                hip.gradosLibertad(),
+                ultimo.escalaConocida() ? "conocida" : conError(hip.escala(), hip.sEscala(), 4),
+                Double.isNaN(ultimo.referenciaConocida()) ? conError(hip.referencia(), hip.sReferencia(), 3) : "conocida",
+                hip.confianza()
+            });
+        }
+        lblCandidatos.setText(m.hipotesis().isEmpty() ? "Candidatos: ninguno de la biblioteca encaja"
+                : "Candidatos (elija uno para ver su asignación)");
+        if (!m.hipotesis().isEmpty()) tablaCandidatos.setRowSelectionInterval(0, 0);
+        mostrarHipotesis();
+    }
+
+    private void mostrarHipotesis() {
+        if (ultimo == null) return;
+        Modelo m = modeloElegido();
+        Hipotesis hip = hipotesisElegida();
+        // Escala y referencia con las que mostrar los valores: los de la hipótesis o los conocidos
+        double k = hip != null ? hip.escala() : ultimo.escalaConocida() ? 1.0 : Double.NaN;
+        double delta = hip != null ? hip.referencia() : ultimo.referenciaConocida();
+        grafico.setModelo(ultimo.velocidades(), m, k);
 
         modeloTabla.setRowCount(0);
         List<Componente> comps = m.componentes();
-        Set<String> identificados = new LinkedHashSet<>();
         int sinIdentificar = 0;
         for (int i = 0; i < comps.size(); i++) {
-            Componente c = comps.get(i);
+            Componente c = comps.get(i).enEscala(Double.isNaN(k) ? 1.0 : k, Double.isNaN(delta) ? 0.0 : delta);
+            Asignacion a = hip == null ? null : hip.asignaciones().get(i);
             String material;
-            if (c.material() != null) {
-                identificados.add(c.material());
-                long sitios = comps.stream().filter(o -> c.material().equals(o.material())).count();
-                material = c.material() + (sitios > 1 ? " (sitio " + c.sitio() + ")" : "");
+            if (a != null) {
+                long sitios = hip.asignaciones().values().stream().filter(o -> o.material().equals(a.material())).count();
+                material = a.material() + (sitios > 1 ? " (sitio " + a.sitio() + ")" : "");
             } else {
                 sinIdentificar++;
                 material = "— sin identificar —";
@@ -262,29 +325,47 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 conError(c.isomerShift(), c.sIsomerShift(), 3), conError(c.qs(), c.sQs(), 3),
                 conError(c.campo(), c.sCampo(), 2), conError(c.anchura(), c.sAnchura(), 3),
                 conError(100 * c.fraccion(), 100 * c.sFraccion(), 1), material,
-                Double.isNaN(c.probabilidad()) ? "" : String.format("%.0f %%", 100 * c.probabilidad())
+                a == null ? "" : String.format("%.0f %%", 100 * a.probabilidad())
             });
         }
 
-        switch (m.veredicto()) {
+        String materiales = hip == null ? "" : String.join(", ", hip.materiales());
+        String veredicto = hip == null ? "no" : hip.veredicto();
+        String confianza = hip == null ? "" : " (confianza " + hip.confianza() + ")";
+        switch (veredicto) {
             case "si" -> {
                 lblVeredicto.setForeground(VERDE);
-                lblVeredicto.setText("✔ Se puede simular con la biblioteca: " + String.join(", ", identificados));
+                lblVeredicto.setText("alta".equals(hip.confianza()) ? "✔ Se puede simular con la biblioteca: " + materiales
+                        : "✔ Compatible con: " + materiales + confianza);
             }
             case "parcial" -> {
                 lblVeredicto.setForeground(NARANJA);
-                lblVeredicto.setText("◐ Coincidencia parcial: " + String.join(", ", identificados) + " y "
-                        + sinIdentificar + " componente(s) sin identificar");
+                lblVeredicto.setText("◐ Coincidencia parcial: " + materiales + " y " + sinIdentificar
+                        + " componente(s) sin identificar" + confianza);
+            }
+            case "indeterminado" -> {
+                lblVeredicto.setForeground(GRIS);
+                lblVeredicto.setText("? Compatible con " + materiales + ", pero sin datos para confirmarlo "
+                        + "(lo que se ajustó consume toda la información del espectro)");
             }
             default -> {
                 lblVeredicto.setForeground(ROJO);
                 lblVeredicto.setText("✘ No coincide con ninguno de los " + ultimo.numMateriales() + " materiales de "
-                        + VerificarEspectro.ISOTOPO + " de la biblioteca");
+                        + VerificarEspectro.ISOTOPO + " de la biblioteca"
+                        + (ultimo.descartados() > 0 ? " (" + ultimo.descartados() + " descartados por la fórmula)" : ""));
             }
         }
-        lblDetalle.setText("<html>" + String.join("<br>", detalle(m)) + "</html>");
-        botonAnadir.setEnabled(sinIdentificar > 0);
-        // Que el texto y la tabla quepan: el gráfico se queda con el resto
+        List<String> lineas = detalle(m, hip);
+        if (Double.isNaN(k)) {
+            lineas.add(0, "⚠ Escala de velocidad desconocida y sin candidatos que la fijen: IS, QS, B y Γ están en "
+                    + "unidades medidas, no en mm/s ni T.");
+        }
+        lblDetalle.setText("<html>" + String.join("<br>", lineas) + "</html>");
+        String motivo = motivoSinEscala(hip);
+        botonAnadir.setEnabled(sinIdentificar > 0 && motivo == null);
+        botonAnadir.setToolTipText(motivo != null ? "No disponible: " + motivo
+                : "Guarda los componentes sin identificar como un material nuevo de la biblioteca");
+        // Que el texto y las tablas quepan: el gráfico se queda con el resto
         javax.swing.SwingUtilities.invokeLater(() -> {
             int abajo = panelResultado.getBottomComponent().getPreferredSize().height;
             int alto = panelResultado.getHeight();
@@ -293,11 +374,11 @@ public class VentanaEspectroCargado extends JInternalFrame {
     }
 
     // Líneas de texto bajo el veredicto: ajuste, calibración, datos ajustados y avisos
-    private List<String> detalle(Modelo m) {
+    private List<String> detalle(Modelo m, Hipotesis hip) {
         double[] v = ultimo.velocidades();
         var info = ultimo.info();
         List<String> lineas = new ArrayList<>();
-        lineas.add(String.format("%d componente(s), χ² reducido %.2f, velocidad de %.2f a %.2f mm/s.",
+        lineas.add(String.format("%d componente(s), χ² reducido %.2f, velocidad medida de %.2f a %.2f.",
                 m.componentes().size(), m.chi2Reducido(), v[0], v[v.length - 1]));
 
         String calibracion = "Calibración: " + datos.descripcionCalibracion();
@@ -310,15 +391,24 @@ public class VentanaEspectroCargado extends JInternalFrame {
             calibracion += ", plegado en el canal " + p[0] + ("libre".equals(p[1]) ? " (ajustado)" : "");
         }
         lineas.add(calibracion + ".");
-        String[] ref = info.getOrDefault("referencia_is", "0;fija").split(";");
-        if ("libre".equals(ref[1])) {
-            lineas.add(String.format("Referencia del IS ajustada: %+.3f mm/s respecto al α-Fe.", m.referenciaIs()));
+        if (!datos.getFormula().isEmpty()) {
+            lineas.add("Fórmula de la muestra: " + datos.getFormula() + " (" + ultimo.descartados()
+                    + " material(es) descartado(s)).");
         }
 
-        double vmax = Math.min(-v[0], v[v.length - 1]);
+        // Varias hipótesis casi igual de probables: los datos no permiten elegir
+        List<Hipotesis> hs = m.hipotesis();
+        if (hs.size() > 1 && !Double.isNaN(hs.get(0).probabilidad()) && !Double.isNaN(hs.get(1).probabilidad())
+                && hs.get(1).asignaciones().size() == hs.get(0).asignaciones().size()
+                && hs.get(1).probabilidad() >= 0.5 * hs.get(0).probabilidad()) {
+            lineas.add("⚠ Varios candidatos son casi igual de probables: los datos conocidos no permiten elegir entre ellos.");
+        }
+
+        double k = hip != null ? hip.escala() : 1.0;
+        double vmax = k * Math.min(-v[0], v[v.length - 1]);
         // Campo a partir del cual las líneas 1 y 6 del sextete (±5.3123 mm/s a 33 T) quedan fuera
         double campoVisible = vmax * 33.0 / 5.3123;
-        if (campoVisible < 55) {
+        if (campoVisible < 55 && (ultimo.escalaConocida() || hip != null)) {
             lineas.add(String.format("Sextetes con B &gt; %.0f T: líneas exteriores fuera del intervalo (IS y 2ε menos precisos).",
                     campoVisible));
         }
@@ -326,33 +416,67 @@ public class VentanaEspectroCargado extends JInternalFrame {
         return lineas;
     }
 
+    /**
+     * Por qué no se puede guardar una huella con la hipótesis elegida (null si se puede): la
+     * escala o la referencia no se conocen y ningún material confirmado de la biblioteca las fijó,
+     * así que la huella quedaría en unas unidades desconocidas.
+     */
+    private String motivoSinEscala(Hipotesis hip) {
+        boolean fijadaPorHipotesis = hip != null && hip.gradosLibertad() > 0;
+        if (!ultimo.escalaConocida() && !fijadaPorHipotesis) {
+            return "la escala de velocidad no se conoce y ningún material de la biblioteca permitió fijarla. "
+                    + "Calibre el espectro (α-Fe o .cal) o indique la velocidad máxima exacta.";
+        }
+        if (Double.isNaN(ultimo.referenciaConocida()) && !fijadaPorHipotesis) {
+            return "la referencia del IS no se conoce y ningún material de la biblioteca permitió fijarla. "
+                    + "Indique la fuente o la referencia.";
+        }
+        return null;
+    }
+
     private static String conError(double valor, double error, int decimales) {
         if (Double.isNaN(valor)) return "";
         return String.format("%." + decimales + "f ± %." + decimales + "f", valor, error);
     }
 
-    // Los componentes sin identificar pasan a ser un material nuevo de la biblioteca del usuario
+    // Los componentes sin identificar pasan a ser un material nuevo de la biblioteca del usuario,
+    // en la escala real: la conocida o la que fijó la hipótesis elegida
     private void anadirABiblioteca() {
         if (ultimo == null) return;
+        Hipotesis hip = hipotesisElegida();
+        String motivo = motivoSinEscala(hip);
+        if (motivo != null) {
+            JOptionPane.showMessageDialog(this, "No se puede añadir a la biblioteca: " + motivo,
+                    "Añadir a la biblioteca", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        double k = hip != null ? hip.escala() : 1.0;
+        double delta = hip != null ? hip.referencia() : ultimo.referenciaConocida();
         List<Componente> nuevos = new ArrayList<>();
-        for (Componente c : modeloElegido().componentes()) {
-            if (c.material() == null) nuevos.add(c);
+        List<Componente> comps = modeloElegido().componentes();
+        for (int i = 0; i < comps.size(); i++) {
+            if (hip == null || !hip.asignaciones().containsKey(i)) nuevos.add(comps.get(i).enEscala(k, delta));
         }
         if (nuevos.isEmpty()) return;
-        String propuesto = archivo.getName().replaceFirst("\\.[^.]*$", "");
-        String nombre = (String) JOptionPane.showInputDialog(this,
-                "Nombre del material nuevo (" + nuevos.size() + " sitio(s): "
-                        + String.join(" | ", nuevos.stream().map(Componente::huella).toList()) + "):",
-                "Añadir a la biblioteca", JOptionPane.QUESTION_MESSAGE, null, null, propuesto);
-        if (nombre == null) return;
-        nombre = nombre.trim();
-        if (nombre.isEmpty() || nombre.matches(".*[=;|#].*")) {
-            JOptionPane.showMessageDialog(this, "El nombre no puede estar vacío ni contener = ; | #",
+
+        JTextField txtNombre = new JTextField(archivo.getName().replaceFirst("\\.[^.]*$", ""), 20);
+        JTextField txtFormula = new JTextField(datos.getFormula(), 20);
+        JPanel dialogo = new JPanel(new java.awt.GridLayout(0, 1, 2, 2));
+        dialogo.add(new JLabel(nuevos.size() + " sitio(s): " + String.join(" | ", nuevos.stream().map(Componente::huella).toList())));
+        dialogo.add(new JLabel("Nombre del material nuevo:"));
+        dialogo.add(txtNombre);
+        dialogo.add(new JLabel("Fórmula química (opcional, para descartarlo por elementos):"));
+        dialogo.add(txtFormula);
+        if (JOptionPane.showConfirmDialog(this, dialogo, "Añadir a la biblioteca", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        String nombre = txtNombre.getText().trim(), formula = txtFormula.getText().trim();
+        if (nombre.isEmpty() || nombre.matches(".*[=;|#+].*") || formula.matches(".*[=;|#].*")) {
+            JOptionPane.showMessageDialog(this, "El nombre no puede estar vacío ni contener = ; | # +, ni la fórmula = ; | #",
                     "Añadir a la biblioteca", JOptionPane.WARNING_MESSAGE);
             return;
         }
         try {
-            String linea = VerificarEspectro.anadirHuella(nombre, nuevos);
+            String linea = VerificarEspectro.anadirHuella(nombre, nuevos, formula);
             JOptionPane.showMessageDialog(this, "Añadido a " + VerificarEspectro.archivoUsuario() + ":\n" + linea,
                     "Añadir a la biblioteca", JOptionPane.INFORMATION_MESSAGE);
             verificar();   // ahora debería coincidir

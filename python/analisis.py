@@ -13,11 +13,17 @@
 #      de Recoil o la velocidad máxima del transductor) y plegar.
 #   2. Descomponer: búsqueda en haz que añade componentes mientras el criterio BIC mejore.
 #      Las descomposiciones casi igual de buenas se devuelven como alternativas.
-#   3. Verificar: asignar cada componente a un sitio de algún material de la biblioteca con
-#      una prueba χ² que combina la incertidumbre del ajuste y la de la huella.
+#   3. Verificar: formar hipótesis (materiales de la biblioteca con cada sitio asignado a un
+#      componente) y probarlas con una prueba χ² que combina la incertidumbre del ajuste y la
+#      de la huella. Si la escala de velocidad (k) o la referencia del IS (δ) no se conocen, se
+#      ajustan en cada hipótesis: el valor real es k·(medido) + δ, lineal en k y δ. Las
+#      hipótesis se ordenan por probabilidad; la fórmula química de la muestra, si se da,
+#      descarta los materiales con elementos que la muestra no tiene.
 #
 # Los datos experimentales que el usuario no conoce (punto de plegado, referencia del IS,
-# anchura mínima, pendiente de la línea base) se dejan libres y se ajustan.
+# escala de velocidad, anchura mínima, pendiente de la línea base) se dejan libres y se ajustan.
+# Cuantos más se dejan libres, menos grados de libertad quedan para confirmar una hipótesis:
+# con 0 o menos, el material es compatible pero no se puede confirmar ("indeterminado").
 import re
 from dataclasses import dataclass, field
 
@@ -59,8 +65,12 @@ LIMITES = {
 LIMITES_TIPO = {"sextete": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)}}
 # Línea base: base · (1 + pendiente · v), por si el espectro no está bien plegado o normalizado
 LIMITE_PENDIENTE = 0.02   # por mm/s
-# Desplazamiento de la referencia del IS cuando no se conoce (búsqueda en rejilla)
+# Desplazamiento de la referencia del IS cuando no se conoce
 LIMITE_REFERENCIA = 0.5   # mm/s
+# Parámetros que cambian con la escala de velocidad (el IS, además, con la referencia)
+ESCALAN = ("is", "qs", "campo", "anchura")
+MAX_HIPOTESIS = 5
+CHI2_INDETERMINADA = 4.0   # sin grados de libertad, la hipótesis vale si el ajuste no se sale de sus límites
 
 
 @dataclass
@@ -69,12 +79,29 @@ class Opciones:
     anchura_min: float | None = None     # mm/s: ninguna línea más estrecha que esto
     pendiente: float | None = None       # pendiente de la línea base, por mm/s
     referencia_is: float | None = 0.0    # mm/s que se suman al IS para tenerlo respecto al α-Fe
+    escala: tuple = (1.0, 1.0)           # intervalo de k (velocidad real = k · medida); iguales = conocida
+    elementos: set | None = None         # elementos de la muestra; None = sin filtrar
+
+    @property
+    def escala_libre(self):
+        return self.escala[0] != self.escala[1]
 
     def limites(self, tipo, nombre):
+        """Límites del valor medido. Los de LIMITES son físicos: con la escala o la referencia
+        libres (o una referencia conocida distinta de 0), el valor medido es (físico − δ)/k."""
         a, b = LIMITES_TIPO.get(tipo, {}).get(nombre, LIMITES[nombre])
         if nombre == "anchura" and self.anchura_min is not None:
             a = max(a, self.anchura_min)
             b = max(b, a + 0.05)
+        if nombre in ESCALAN:
+            if nombre != "is":
+                deltas = (0.0,)
+            elif self.referencia_is is None:
+                deltas = (-LIMITE_REFERENCIA, LIMITE_REFERENCIA)
+            else:
+                deltas = (self.referencia_is,)
+            extremos = [(x - d) / k for x in (a, b) for d in deltas for k in self.escala]
+            a, b = min(extremos), max(extremos)
         return a, b
 
 
@@ -90,8 +117,9 @@ class Modelo:
     fracciones: np.ndarray | None = None
     sigma_fracciones: np.ndarray | None = None
     veredicto: str = "no"
-    asignacion: dict = field(default_factory=dict)
-    referencia: float = 0.0
+    confianza: str = ""
+    hipotesis: list = field(default_factory=list)
+    descartados: int = 0      # materiales descartados por la fórmula química
 
 
 # ---------------------------------------------------------------- 1. Preparar
@@ -411,7 +439,7 @@ def minimos(v, residuo, sigma):
     return [(v[i], -suave[i]) for i in picos[orden][:8]]
 
 
-def candidatos(v, residuo_rel, sigma_rel):
+def candidatos(v, residuo_rel, sigma_rel, opc):
     """Puntos de partida para un componente nuevo a partir de los mínimos del residuo."""
     mins = minimos(v, residuo_rel, sigma_rel)
     salida = []
@@ -429,7 +457,8 @@ def candidatos(v, residuo_rel, sigma_rel):
             # pueden quedar fuera del intervalo de velocidades medido
             for k in (5, 4, 3):
                 campo = sep * CAMPO_ALFA_FE / (2 * LINEAS_ALFA_FE[k])
-                if LIMITES["campo"][0] <= campo <= LIMITES["campo"][1]:
+                campo_min, campo_max = opc.limites("sextete", "campo")
+                if campo_min <= campo <= campo_max:
                     salida.append(("sextete", {"is": (x1 + x2) / 2, "qs": 0.0, "campo": campo, "anchura": 0.3,
                                                "profundidad": h, "razon23": 2.0}))
     # Un doblete poco resuelto y una absorción ancha centrada en el mínimo más profundo
@@ -461,7 +490,7 @@ def ampliar(v, y, sigma, m, opc):
     _, comps = desempaquetar(m.x, m.tipos)
     fija = sum((absorcion(v, t, c) for t, c in zip(m.tipos, comps)), np.zeros_like(v))
     rapidos = []
-    for tipo, p in candidatos(v, residuo_rel, sigma / m.x[0]):
+    for tipo, p in candidatos(v, residuo_rel, sigma / m.x[0], opc):
         x0 = np.concatenate([m.x[:2], [p[nombre] for nombre in PARAMETROS[tipo]]])
         xa, chi2a = ajustar(v, y, sigma, [tipo], x0, opc, fija)
         rapidos.append((chi2a, tipo, xa))
@@ -530,9 +559,15 @@ def descomponer(v, y, sigma, opc=None):
 
 # ---------------------------------------------------------------- 3. Verificar
 
+def elementos_de(formula):
+    """Elementos de una fórmula química o lista ('Fe2O3', 'C34H32FeN4O4', 'Fe, O, C')."""
+    return set(re.findall(r"[A-Z][a-z]?", formula or ""))
+
+
 def leer_huellas(rutas):
-    """Huellas de los materiales: 'nombre = material_nexus ; isotopo ; sitio | sitio ...',
-    con cada sitio 'singlete IS', 'doblete IS QS' o 'sextete IS 2ε B'."""
+    """Huellas de los materiales: 'nombre = material_nexus ; isotopo ; sitio | sitio ... [; fórmula]',
+    con cada sitio 'singlete IS', 'doblete IS QS' o 'sextete IS 2ε B'. Sin fórmula, el material
+    no se puede descartar por elementos."""
     materiales = []
     for ruta in rutas:
         try:
@@ -559,100 +594,184 @@ def leer_huellas(rutas):
                 elif tipo == "sextete":
                     p["qs"], p["campo"] = valores[1], valores[2]
                 sitios.append((tipo, p))
-            materiales.append({"nombre": nombre, "nexus": campos[0], "isotopo": campos[1], "sitios": sitios})
+            formula = campos[3] if len(campos) > 3 and campos[3] else None
+            materiales.append({"nombre": nombre, "nexus": campos[0], "isotopo": campos[1], "sitios": sitios,
+                               "elementos": elementos_de(formula) if formula else None})
     return materiales
 
 
-def comparar(tipo, p, s, tipo_sitio, sitio):
-    """Probabilidad de que el componente (parámetros p, incertidumbres s) sea ese sitio de la
-    huella: prueba χ² con las diferencias divididas por la incertidumbre combinada del ajuste y
-    de la huella. None si no son compatibles. Un singlete y un doblete poco desdoblado se
-    confunden: se comparan como dobletes (el singlete con QS = 0 ± SIGMA_QS_SINGLETE)."""
-    from scipy.stats import chi2
-
+def filas(tipo, c, s, tipo_sitio, sitio):
+    """Observables para comparar un componente (parámetros c, incertidumbres s, medidos) con un
+    sitio de una huella: filas (medido, σ medida, referencia, σ huella, 1 si lleva δ), o None
+    si los tipos no son compatibles. Un singlete y un doblete poco desdoblado se confunden: se
+    comparan como dobletes (el singlete con QS = 0 ± SIGMA_QS_SINGLETE); entre dos singletes
+    solo cuenta el IS."""
     if (tipo == "sextete") != (tipo_sitio == "sextete"):
         return None
-
-    def z(valor, sigma_ajuste, referencia, nombre):
-        return (valor - referencia) / np.hypot(sigma_ajuste, SIGMA_HUELLA[nombre])
-
-    d = [z(p["is"], s["is"], sitio["is"], "is")]
+    f = [(c["is"], s["is"], sitio["is"], SIGMA_HUELLA["is"], 1.0)]
     if tipo == "sextete":
-        d += [z(p["qs"], s["qs"], sitio["qs"], "qs"), z(p["campo"], s["campo"], sitio["campo"], "campo")]
-    elif tipo == "singlete" and tipo_sitio == "singlete":
-        pass   # los dos sin QS: solo el IS dice algo
-    else:
-        qs, sqs = (abs(p["qs"]), s["qs"]) if tipo == "doblete" else (0.0, SIGMA_QS_SINGLETE)
-        qs_ref = abs(sitio.get("qs", 0.0))
-        sqs_ref = SIGMA_QS_SINGLETE if tipo_sitio == "singlete" else 0.0
-        d.append((qs - qs_ref) / np.sqrt(sqs ** 2 + sqs_ref ** 2 + SIGMA_HUELLA["qs"] ** 2))
-    prob = float(chi2.sf(float(np.sum(np.square(d))), len(d)))
-    return prob if prob >= PROBABILIDAD_MINIMA else None
+        f += [(c["qs"], s["qs"], sitio["qs"], SIGMA_HUELLA["qs"], 0.0),
+              (c["campo"], s["campo"], sitio["campo"], SIGMA_HUELLA["campo"], 0.0)]
+    elif not (tipo == "singlete" and tipo_sitio == "singlete"):
+        qs, sqs = (abs(c["qs"]), s["qs"]) if tipo == "doblete" else (0.0, SIGMA_QS_SINGLETE)
+        sqs_ref = np.hypot(SIGMA_HUELLA["qs"], SIGMA_QS_SINGLETE if tipo_sitio == "singlete" else 0.0)
+        f.append((qs, sqs, abs(sitio.get("qs", 0.0)), sqs_ref, 0.0))
+    return f
 
 
-def asignar(tipos, comps, sigmas, fracciones, materiales):
-    """Material y sitio de cada componente y el veredicto: 'si' si todo componente con área
-    apreciable se explica por materiales de los que aparecen todos sus sitios, 'parcial' si solo
-    algunos, 'no' si ninguno. También una puntuación para comparar asignaciones."""
-    # Para cada material, la mejor asignación de sus sitios a componentes distintos (voraz)
-    completos = []
-    for m in materiales:
-        usados = {}
-        for k, (tipo_sitio, sitio) in enumerate(m["sitios"]):
-            opciones = [(comparar(t, c, s, tipo_sitio, sitio), i)
-                        for i, (t, c, s) in enumerate(zip(tipos, comps, sigmas)) if i not in usados]
-            opciones = [(p, i) for p, i in opciones if p is not None]
-            if not opciones:
-                break
-            p, i = max(opciones)
-            usados[i] = (k, p)
-        else:
-            completos.append((np.mean([np.log(p) for _, p in usados.values()]), m, usados))
-    # Los materiales que mejor encajan eligen primero
-    asignacion = {}   # índice de componente → (material, sitio, probabilidad, material_nexus)
-    for _, m, usados in sorted(completos, key=lambda c: -c[0]):
-        if any(i in asignacion for i in usados):
-            continue
-        for i, (k, p) in usados.items():
-            asignacion[i] = (m["nombre"], k + 1, p, m["nexus"])
+def ajustar_escala(f, opc):
+    """
+    k y δ que mejor llevan los valores medidos a los de las huellas: k·medido + δ ≈ huella, por
+    mínimos cuadrados ponderados (lineal en k y δ; los pesos dependen de k y se itera), dentro
+    de sus intervalos. Los que se conocen quedan fijos. Devuelve k, σk, δ, σδ, χ² y grados de
+    libertad, y el χ² de cada fila.
+    """
+    o, so, r, sh, fd = np.array(f, dtype=float).T
+    k_libre, d_libre = opc.escala_libre, opc.referencia_is is None
+    k = float(np.clip(1.0, *opc.escala))
+    d = 0.0 if d_libre else opc.referencia_is
+    sk = sd = 0.0
 
-    importantes = [i for i in range(len(tipos)) if fracciones[i] >= AREA_MINIMA]
-    explicados = [i for i in importantes if i in asignacion]
-    if importantes and len(explicados) == len(importantes):
-        veredicto = "si"
-    elif explicados:
-        veredicto = "parcial"
-    else:
-        veredicto = "no"
-    puntuacion = (len(explicados), sum(np.log(asignacion[i][2]) for i in explicados))
-    return veredicto, asignacion, puntuacion
+    def resolver(k, d, k_l, d_l):
+        w = 1 / (k ** 2 * so ** 2 + sh ** 2)
+        cols, y = [], r - (0 if k_l else k * o) - (0 if d_l else d * fd)
+        if k_l:
+            cols.append(o)
+        if d_l:
+            cols.append(fd)
+        if not cols:
+            return k, d, 0.0, 0.0
+        a = np.column_stack(cols)
+        m = (a.T * w) @ a
+        sol = np.linalg.lstsq(m, (a.T * w) @ y, rcond=None)[0]
+        cov = np.linalg.pinv(m)
+        j, sk_, sd_ = 0, 0.0, 0.0
+        if k_l:
+            k, sk_ = float(sol[0]), float(np.sqrt(max(cov[0, 0], 0)))
+            j = 1
+        if d_l:
+            d, sd_ = float(sol[j]), float(np.sqrt(max(cov[j, j], 0)))
+        return k, d, sk_, sd_
+
+    for _ in range(4):
+        k, d, sk, sd = resolver(k, d, k_libre, d_libre)
+        if k_libre and not opc.escala[0] <= k <= opc.escala[1]:
+            k = float(np.clip(k, *opc.escala))
+            _, d, _, sd = resolver(k, d, False, d_libre)
+        if d_libre:
+            d = float(np.clip(d, -LIMITE_REFERENCIA, LIMITE_REFERENCIA))
+    chi2_filas = (k * o + d * fd - r) ** 2 / (k ** 2 * so ** 2 + sh ** 2)
+    gl = len(o) - int(k_libre) - int(d_libre)
+    return k, sk, d, sd, float(chi2_filas.sum()), gl, chi2_filas
+
+
+def hipotesis(tipos, comps, sigmas, fracciones, materiales, opc):
+    """
+    Todas las hipótesis: conjuntos de materiales con cada uno de sus sitios asignado a un
+    componente distinto de tipo compatible (los componentes que sobran quedan sin explicar).
+    Cada una se prueba ajustando k y δ si son libres. Devuelve las válidas, de la mejor a la peor:
+    primero las que se pueden confirmar (con grados de libertad), luego las que explican más
+    componentes importantes y luego las más probables.
+    """
+    from scipy.stats import chi2 as distribucion
+
+    n = len(tipos)
+    importantes = {i for i in range(n) if fracciones[i] >= AREA_MINIMA}
+
+    def mapeos(m, usados):
+        """Asignaciones de los sitios del material m a componentes no usados: [(componente, sitio, filas)]."""
+        def rec(k, actual):
+            if k == len(m["sitios"]):
+                yield list(actual)
+                return
+            tipo_sitio, sitio = m["sitios"][k]
+            for i in range(n):
+                if i in usados or any(i == a[0] for a in actual):
+                    continue
+                f = filas(tipos[i], comps[i], sigmas[i], tipo_sitio, sitio)
+                if f is not None:
+                    actual.append((i, k, f))
+                    yield from rec(k + 1, actual)
+                    actual.pop()
+        yield from rec(0, [])
+
+    def evaluar(elegidos):
+        todas, origen = [], []
+        for m, mapeo in elegidos:
+            for i, _, f in mapeo:
+                todas += f
+                origen += [i] * len(f)
+        k, sk, d, sd, chi2, gl, chi2_filas = ajustar_escala(todas, opc)
+        origen = np.array(origen)
+        asignacion = {}
+        for m, mapeo in elegidos:
+            for i, sitio, f in mapeo:
+                prob = float(distribucion.sf(chi2_filas[origen == i].sum(), len(f)))
+                asignacion[i] = (m["nombre"], sitio + 1, m["nexus"], prob)
+        prob = float(distribucion.sf(chi2, gl)) if gl > 0 else None
+        valida = prob >= PROBABILIDAD_MINIMA if gl > 0 else chi2 < CHI2_INDETERMINADA
+        return {"materiales": [m["nombre"] for m, _ in elegidos], "asignacion": asignacion,
+                "escala": k, "sigma_escala": sk, "referencia": d, "sigma_referencia": sd,
+                "chi2": chi2, "gl": gl, "probabilidad": prob, "valida": valida,
+                "explicados": len(importantes & set(asignacion))}
+
+    resultados = []
+
+    def rec_materiales(j, usados, elegidos):
+        if j == len(materiales):
+            if elegidos:
+                resultados.append(evaluar(elegidos))
+            return
+        rec_materiales(j + 1, usados, elegidos)
+        for mapeo in mapeos(materiales[j], usados):
+            rec_materiales(j + 1, usados | {i for i, _, _ in mapeo}, elegidos + [(materiales[j], mapeo)])
+
+    rec_materiales(0, set(), [])
+    validas = [h for h in resultados if h["valida"]]
+    validas.sort(key=lambda h: (h["gl"] > 0, h["explicados"], h["probabilidad"] or 0.0, -len(h["materiales"])),
+                 reverse=True)
+    for h in validas:
+        h["veredicto"], h["confianza"] = veredicto(h, len(importantes), opc)
+    return validas[:MAX_HIPOTESIS]
+
+
+def veredicto(h, importantes, opc):
+    """'si' si explica todos los componentes importantes, 'parcial' si algunos, 'indeterminado'
+    si no hay grados de libertad para confirmarla. La confianza: 'alta' con la escala y la
+    referencia conocidas, 'media' con alguna libre y al menos 2 grados de libertad, 'baja' con 1."""
+    if h["gl"] <= 0:
+        return "indeterminado", "indeterminada"
+    v = "si" if h["explicados"] == importantes else "parcial"
+    if not opc.escala_libre and opc.referencia_is is not None:
+        return v, "alta"
+    return v, "media" if h["gl"] >= 2 else "baja"
 
 
 def verificar(m, materiales, opc, isotopo="Fe57"):
-    """Compara el modelo con la biblioteca. Con la referencia del IS libre, se busca el
-    desplazamiento común de todos los IS que mejor explica el espectro."""
+    """Compara el modelo con la biblioteca (materiales del isótopo y, si se da la fórmula,
+    solo los que no tienen elementos ajenos a la muestra)."""
     materiales = [mat for mat in materiales if mat["isotopo"] == isotopo]
+    if opc.elementos is not None:
+        compatibles = [mat for mat in materiales if mat["elementos"] is None or mat["elementos"] <= opc.elementos]
+        m.descartados = len(materiales) - len(compatibles)
+        materiales = compatibles
     _, comps = desempaquetar(m.x, m.tipos)
     _, sig = desempaquetar(m.sigma, m.tipos)
-
-    def con_referencia(delta):
-        return [dict(c, **{"is": c["is"] + delta}) for c in comps]
-
-    if opc.referencia_is is not None:
-        m.referencia = opc.referencia_is
+    m.hipotesis = hipotesis(m.tipos, comps, sig, m.fracciones, materiales, opc)
+    if m.hipotesis:
+        m.veredicto, m.confianza = m.hipotesis[0]["veredicto"], m.hipotesis[0]["confianza"]
     else:
-        rejilla = np.arange(-LIMITE_REFERENCIA, LIMITE_REFERENCIA + 1e-9, 0.005)
-        puntuaciones = [asignar(m.tipos, con_referencia(d), sig, m.fracciones, materiales)[2] for d in rejilla]
-        mejor = max(range(len(rejilla)), key=lambda k: (puntuaciones[k], -abs(rejilla[k])))
-        m.referencia = float(rejilla[mejor])
-    m.veredicto, m.asignacion, _ = asignar(m.tipos, con_referencia(m.referencia), sig, m.fracciones, materiales)
+        m.veredicto, m.confianza = "no", ""
+    return materiales
 
 
 # ---------------------------------------------------------------- Comando
 
 def opciones_desde_args(args):
     return Opciones(anchura_min=args.anchura_min, pendiente=args.pendiente,
-                    referencia_is=None if args.referencia_is_libre else args.referencia_is)
+                    referencia_is=None if args.referencia_is_libre else args.referencia_is,
+                    escala=(args.escala_min, args.escala_max),
+                    elementos=elementos_de(args.formula) if args.formula else None)
 
 
 def calibracion_desde_args(args):
@@ -671,19 +790,22 @@ def comando_verificar(args):
     inicio = time.perf_counter()
     opc = opciones_desde_args(args)
     calibracion = calibracion_desde_args(args)
-    # Con una calibración de α-Fe la referencia del IS es el α-Fe: no hay nada que ajustar
+    # Con una calibración de α-Fe la escala y la referencia del IS (el α-Fe) son conocidas
     if calibracion and calibracion[0] in ("alfa_fe", "recoil"):
         opc.referencia_is = 0.0
+        opc.escala = (1.0, 1.0)
+    if not 0 < opc.escala[0] <= opc.escala[1]:
+        raise SystemExit("verificar: el intervalo de la escala de velocidad no es válido")
     v, y, sigma, info = preparar(args.archivo, calibracion)
     mejor, alternativas = descomponer(v, y, sigma, opc)
     materiales = leer_huellas(args.huellas)
     modelos = [mejor] + alternativas
     for m in modelos:
         incertidumbres(v, y, sigma, m, opc)
-        verificar(m, materiales, opc, args.isotopo)
+        usados = verificar(m, materiales, opc, args.isotopo)
 
-    # Tabla: velocidad y, por modelo, los datos y el ajuste normalizados por su línea base y la
-    # transmisión de cada componente
+    # Tabla: velocidad (la medida: sin la escala k) y, por modelo, los datos y el ajuste
+    # normalizados por su línea base y la transmisión de cada componente
     columnas, nombres = [v], ["velocidad"]
     for k, m in enumerate(modelos, start=1):
         base, comps = desempaquetar(m.x, m.tipos)
@@ -694,8 +816,8 @@ def comando_verificar(args):
     np.savetxt(args.salida_datos, np.column_stack(columnas), fmt="%.8g", header=" ".join(nombres), comments="")
 
     avisos = []
-    if opc.referencia_is is None and len(mejor.tipos) == 1:
-        avisos.append("Con un solo componente y la referencia del IS libre, el IS no sirve para distinguir materiales.")
+    if (opc.escala_libre or opc.referencia_is is None) and opc.elementos is None:
+        avisos.append("Sin calibración completa: indique la fórmula química de la muestra para descartar materiales.")
     if info.get("metodo") == "recoil":
         avisos.append("La calibración de Recoil se aplica sin su corrección por spline: "
                       "con el espectro de α-Fe la calibración es más precisa.")
@@ -710,7 +832,8 @@ def comando_verificar(args):
         f.write(f"veredicto={mejor.veredicto}\n")
         f.write(f"puntos={len(v)}\n")
         f.write(f"velocidad_min={v.min():.4f}\nvelocidad_max={v.max():.4f}\n")
-        f.write(f"materiales={len([m for m in materiales if m['isotopo'] == args.isotopo])}\n")
+        f.write(f"materiales={len(usados)}\n")
+        f.write(f"descartados_formula={mejor.descartados}\n")
         f.write(f"calibracion={info['metodo']}\n")
         if info["metodo"] == "alfa_fe":
             f.write(f"calibracion_anchura={np.mean(info['anchura']):.4f}\n")
@@ -718,24 +841,33 @@ def comando_verificar(args):
             f.write(f"calibracion_no_lineal={max(info['desviacion']):.4f}\n")
         if info["metodo"] == "vmax":
             f.write(f"plegado={info['pico']:.2f};{'libre' if info['pico_libre'] else 'fijo'}\n")
-        f.write(f"referencia_is={mejor.referencia:.4f};{'libre' if opc.referencia_is is None else 'fija'}\n")
+        f.write(f"escala={opc.escala[0]:.4f};{opc.escala[1]:.4f}\n")
+        f.write(f"referencia_is={'' if opc.referencia_is is None else f'{opc.referencia_is:.4f}'};"
+                f"{'libre' if opc.referencia_is is None else 'fija'}\n")
         f.write(f"pendiente={mejor.x[1]:.5f};{'libre' if opc.pendiente is None else 'fija'}\n")
         for a in avisos:
             f.write(f"aviso={a}\n")
-        # modelo=k;BIC respecto al mejor;χ² reducido;veredicto;referencia del IS
-        # componente=k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;material;sitio;material_nexus;probabilidad
-        # (el IS ya con la referencia aplicada; vacíos si no aplica)
+        # modelo=k;BIC respecto al mejor;χ² reducido;veredicto;confianza
+        # componente=k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ   (valores medidos: sin k ni δ)
+        # hipotesis=k;h;veredicto;confianza;probabilidad;gl;escala;σ;referencia;σ;materiales (separados por +)
+        # asignacion=k;h;componente (desde 1);material;sitio;material_nexus;probabilidad
         for k, m in enumerate(modelos, start=1):
             f.write(f"modelo={k};{m.bic - mejor.bic:.2f};{m.chi2 / max(len(v) - len(m.x), 1):.4f};"
-                    f"{m.veredicto};{m.referencia:.4f}\n")
+                    f"{m.veredicto};{m.confianza}\n")
             _, comps = desempaquetar(m.x, m.tipos)
             _, sig = desempaquetar(m.sigma, m.tipos)
             for i, (t, c, s) in enumerate(zip(m.tipos, comps, sig)):
                 qs = fmt(abs(c["qs"]) if t == "doblete" else c["qs"], s["qs"], 4) if "qs" in c else ";"
                 campo = fmt(c["campo"], s["campo"], 3) if "campo" in c else ";"
-                a = m.asignacion.get(i)
-                material = f"{a[0]};{a[1]};{a[3]};{a[2]:.4f}" if a else ";;;"
-                f.write(f"componente={k};{t};{fmt(c['is'] + m.referencia, s['is'], 4)};{qs};{campo};"
-                        f"{fmt(c['anchura'], s['anchura'], 4)};{fmt(m.fracciones[i], m.sigma_fracciones[i], 4)};{material}\n")
-    print(f"Verificación: {mejor.veredicto}, {len(mejor.tipos)} componente(s), "
-          f"{len(alternativas)} alternativa(s), {time.perf_counter() - inicio:.2f} s")
+                f.write(f"componente={k};{t};{fmt(c['is'], s['is'], 4)};{qs};{campo};"
+                        f"{fmt(c['anchura'], s['anchura'], 4)};{fmt(m.fracciones[i], m.sigma_fracciones[i], 4)}\n")
+            for h, hip in enumerate(m.hipotesis, start=1):
+                prob = "" if hip["probabilidad"] is None else f"{hip['probabilidad']:.4f}"
+                f.write(f"hipotesis={k};{h};{hip['veredicto']};{hip['confianza']};{prob};{hip['gl']};"
+                        f"{fmt(hip['escala'], hip['sigma_escala'], 4)};{fmt(hip['referencia'], hip['sigma_referencia'], 4)};"
+                        f"{'+'.join(hip['materiales'])}\n")
+                for i, (nombre, sitio, nexus, p) in sorted(hip["asignacion"].items()):
+                    f.write(f"asignacion={k};{h};{i + 1};{nombre};{sitio};{nexus};{p:.4f}\n")
+    print(f"Verificación: {mejor.veredicto}"
+          f"{' (' + mejor.confianza + ')' if mejor.confianza else ''}, {len(mejor.tipos)} componente(s), "
+          f"{len(mejor.hipotesis)} hipótesis, {len(alternativas)} alternativa(s), {time.perf_counter() - inicio:.2f} s")

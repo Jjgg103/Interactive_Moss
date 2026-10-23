@@ -22,6 +22,7 @@ public class GraficoAjuste extends JPanel {
 
     private double[] velocidades;
     private VerificarEspectro.Modelo modelo;
+    private String tituloX = "Velocidad (mm/s)";
 
     public GraficoAjuste() {
         setBackground(Color.WHITE);
@@ -29,8 +30,16 @@ public class GraficoAjuste extends JPanel {
         setMinimumSize(new Dimension(300, 150));
     }
 
-    public void setModelo(double[] velocidades, VerificarEspectro.Modelo modelo) {
-        this.velocidades = velocidades;
+    /**
+     * Modelo a dibujar. escala: factor k de la velocidad (velocidad real = k · medida), 1 si la
+     * escala es conocida; NaN si es libre y ninguna hipótesis la fijó (el eje queda en unidades medidas).
+     */
+    public void setModelo(double[] medidas, VerificarEspectro.Modelo modelo, double escala) {
+        double k = Double.isNaN(escala) ? 1.0 : escala;
+        velocidades = new double[medidas.length];
+        for (int i = 0; i < medidas.length; i++) velocidades[i] = k * medidas[i];
+        tituloX = Double.isNaN(escala) ? "Velocidad (unidades medidas: escala desconocida)"
+                : escala == 1.0 ? "Velocidad (mm/s)" : String.format("Velocidad (mm/s, escala ajustada k = %.4f)", escala);
         this.modelo = modelo;
         repaint();
     }
@@ -81,7 +90,7 @@ public class GraficoAjuste extends JPanel {
             g2.drawString(t, IZQ - fm.stringWidth(t) - 6, y + fm.getAscent() / 2 - 2);
         }
         g2.drawRect(IZQ, ARR, ancho, alto);
-        String tx = "Velocidad (mm/s)";
+        String tx = tituloX;
         g2.drawString(tx, IZQ + ancho / 2 - fm.stringWidth(tx) / 2, getHeight() - 12);
         String ty = "Transmisión relativa";
         int cx = 15, cy = ARR + alto / 2 + fm.stringWidth(ty) / 2;

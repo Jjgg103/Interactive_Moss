@@ -8,6 +8,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
@@ -22,9 +23,10 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 /**
  * Datos experimentales de un espectro cargado, para la verificación. Cada dato que el usuario
- * no conozca se marca como «libre» y el motor lo ajusta. La calibración de velocidad de un
- * espectro por canal es la excepción: si se dejara libre, B, QS e IS escalarían con ella y
- * cualquier material podría encajar.
+ * no conozca se marca como «libre» y el motor lo ajusta. La escala de velocidad también puede
+ * ser aproximada o desconocida: el motor la ajusta en cada hipótesis, pero entonces solo se
+ * pueden confirmar materiales si el espectro tiene datos de sobra (varios componentes), y la
+ * fórmula química de la muestra ayuda a descartar candidatos.
  */
 public class PanelDatosExperimentales extends JPanel {
     /** Referencia del IS: lo que hay que sumar al IS medido para tenerlo respecto al α-Fe (mm/s). */
@@ -41,12 +43,33 @@ public class PanelDatosExperimentales extends JPanel {
         new Referencia("Otra (valor)", Double.NaN),
     };
 
+    /** Precisión de la escala de velocidad: intervalo de k (velocidad real = k · nominal). */
+    private record Precision(String nombre, double margen) {
+        @Override public String toString() { return nombre; }
+    }
+    private static final Precision[] PRECISIONES = {
+        new Precision("exacta", 0.0),
+        new Precision("aproximada (± 5 %)", 0.05),
+        new Precision("aproximada (± 10 %)", 0.10),
+        new Precision("aproximada (± 25 %)", 0.25),
+        new Precision("desconocida", Double.NaN),
+    };
+    // Con la velocidad máxima desconocida se toma 10 mm/s como nominal: la real, entre 1 y 16 mm/s
+    private static final double VMAX_NOMINAL = 10.0;
+    private static final double[] ESCALA_DESCONOCIDA_VMAX = {0.1, 1.6};
+    private static final double[] ESCALA_DESCONOCIDA_ARCHIVO = {0.2, 5.0};
+    private static final Set<String> ELEMENTOS = Set.of(("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr "
+            + "Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr "
+            + "Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu")
+            .split(" "));
+
     private final File carpeta;
     private final boolean porCanal;
 
     private final JRadioButton calAlfaFe = new JRadioButton("Espectro de α-Fe", true);
     private final JRadioButton calRecoil = new JRadioButton("Calibración de Recoil (.cal)");
-    private final JRadioButton calVmax = new JRadioButton("Velocidad máxima");
+    private final JRadioButton calVmax = new JRadioButton("Sin calibración: velocidad máxima");
+    private final JComboBox<Precision> comboEscala = new JComboBox<>(PRECISIONES);
     private final JLabel lblAlfaFe = new JLabel("(sin elegir)");
     private final JLabel lblRecoil = new JLabel("(sin elegir)");
     private final JButton botonAlfaFe = new JButton("...");
@@ -66,6 +89,7 @@ public class PanelDatosExperimentales extends JPanel {
     private final JLabel lblAnchuraCal = new JLabel(" ");
     private final JTextField txtPendiente = campo("0.0");
     private final JCheckBox librePendiente = new JCheckBox("libre", true);
+    private final JTextField txtFormula = new JTextField(14);
 
     public PanelDatosExperimentales(File espectro, boolean porCanal) {
         super(new GridBagLayout());
@@ -102,6 +126,7 @@ public class PanelDatosExperimentales extends JPanel {
             fila(g, sangria(lblRecoil, botonRecoil));
             fila(g, calVmax);
             fila(g, sangria(txtVmax, new JLabel("mm/s")));
+            fila(g, sangria(comboEscala));
             fila(g, sangria(new JLabel("Plegado (canal del pico)")));
             fila(g, sangria(txtPlegado, librePlegado));
             botonAlfaFe.addActionListener(e -> elegirAlfaFe());
@@ -115,8 +140,11 @@ public class PanelDatosExperimentales extends JPanel {
             for (JRadioButton b : new JRadioButton[] {calAlfaFe, calRecoil, calVmax}) b.addActionListener(e -> actualizar());
             libreLigado(librePlegado, txtPlegado);
         } else {
-            nota(g, "El archivo ya trae la velocidad.");
+            nota(g, "El archivo ya trae la velocidad. ¿Es fiable su escala?");
+            fila(g, sangria(comboEscala));
         }
+        comboEscala.setToolTipText("Si no es exacta, la escala se ajusta con la biblioteca en cada hipótesis");
+        comboEscala.addActionListener(e -> actualizar());
 
         // ---- Referencia del IS
         titulo(g, "Referencia del IS");
@@ -143,6 +171,13 @@ public class PanelDatosExperimentales extends JPanel {
         libreLigado(libreAnchura, txtAnchura);
         libreLigado(librePendiente, txtPendiente);
 
+        // ---- Muestra
+        titulo(g, "Muestra");
+        fila(g, new JLabel("Fórmula química o elementos"));
+        fila(g, sangria(txtFormula));
+        nota(g, "Opcional, p. ej. «Fe2O3» o «Fe, O, C». Descarta los materiales con elementos que la "
+                + "muestra no tiene. Muy útil sin calibración.");
+
         // Relleno para que todo quede arriba
         g.weighty = 1;
         add(new JLabel(), g);
@@ -166,11 +201,16 @@ public class PanelDatosExperimentales extends JPanel {
                 a.addAll(List.of("--calibracion", archivoRecoil.getAbsolutePath()));
                 referenciaPorCalibracion = true;
             } else {
-                double vmax = numero(txtVmax, "Velocidad máxima");
+                Precision p = (Precision) comboEscala.getSelectedItem();
+                boolean desconocida = p != null && Double.isNaN(p.margen());
+                double vmax = desconocida ? VMAX_NOMINAL : numero(txtVmax, "Velocidad máxima");
                 if (vmax <= 0) throw new IllegalArgumentException("La velocidad máxima debe ser positiva.");
                 a.addAll(List.of("--velocidad-max", texto(vmax)));
                 if (!libre(librePlegado)) a.addAll(List.of("--plegado", texto(numero(txtPlegado, "Plegado"))));
+                a.addAll(argumentosEscala(ESCALA_DESCONOCIDA_VMAX));
             }
+        } else {
+            a.addAll(argumentosEscala(ESCALA_DESCONOCIDA_ARCHIVO));
         }
         if (!referenciaPorCalibracion) {
             if (libre(libreReferencia)) a.add("--referencia-is-libre");
@@ -182,7 +222,37 @@ public class PanelDatosExperimentales extends JPanel {
             a.addAll(List.of("--anchura-min", texto(anchura)));
         }
         if (!libre(librePendiente)) a.addAll(List.of("--pendiente", texto(numero(txtPendiente, "Pendiente"))));
+        String formula = getFormula();
+        if (!formula.isEmpty()) {
+            Set<String> desconocidos = new java.util.TreeSet<>();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Z][a-z]?").matcher(formula);
+            boolean alguno = false;
+            while (m.find()) {
+                alguno = true;
+                if (!ELEMENTOS.contains(m.group())) desconocidos.add(m.group());
+            }
+            if (!alguno || !desconocidos.isEmpty()) {
+                throw new IllegalArgumentException("Fórmula química: no se reconocen los elementos"
+                        + (desconocidos.isEmpty() ? "" : " " + String.join(", ", desconocidos))
+                        + ". Escriba los símbolos con mayúscula inicial (Fe, O, C...).");
+            }
+            a.addAll(List.of("--formula", formula));
+        }
         return a;
+    }
+
+    /** Fórmula química o elementos de la muestra que escribió el usuario (vacía si ninguna). */
+    public String getFormula() {
+        return txtFormula.getText().trim();
+    }
+
+    // Intervalo de k según la precisión elegida
+    private List<String> argumentosEscala(double[] desconocida) {
+        Precision p = (Precision) comboEscala.getSelectedItem();
+        if (p == null || p.margen() == 0.0) return List.of();
+        double min = Double.isNaN(p.margen()) ? desconocida[0] : 1 - p.margen();
+        double max = Double.isNaN(p.margen()) ? desconocida[1] : 1 + p.margen();
+        return List.of("--escala-min", texto(min), "--escala-max", texto(max));
     }
 
     /** Lo que ajustó el motor, para mostrarlo junto al dato: anchura de las líneas del α-Fe de calibración. */
@@ -192,10 +262,15 @@ public class PanelDatosExperimentales extends JPanel {
 
     /** Descripción corta de la calibración elegida. */
     public String descripcionCalibracion() {
-        if (!porCanal) return "velocidad del archivo";
+        if (!porCanal) {
+            Precision p = (Precision) comboEscala.getSelectedItem();
+            return "velocidad del archivo" + (p == null || p.margen() == 0.0 ? "" : ", escala " + p);
+        }
         if (calAlfaFe.isSelected()) return "α-Fe " + (archivoAlfaFe == null ? "" : archivoAlfaFe.getName());
         if (calRecoil.isSelected()) return "Recoil " + (archivoRecoil == null ? "" : archivoRecoil.getName());
-        return "velocidad máxima " + txtVmax.getText() + " mm/s";
+        Precision p = (Precision) comboEscala.getSelectedItem();
+        if (p != null && Double.isNaN(p.margen())) return "sin calibración, velocidad máxima desconocida";
+        return "velocidad máxima " + txtVmax.getText() + " mm/s, " + p;
     }
 
     private boolean libre(JCheckBox c) {
@@ -214,7 +289,9 @@ public class PanelDatosExperimentales extends JPanel {
         if (porCanal) {
             botonAlfaFe.setEnabled(calAlfaFe.isSelected());
             botonRecoil.setEnabled(calRecoil.isSelected());
-            txtVmax.setEnabled(calVmax.isSelected());
+            Precision p = (Precision) comboEscala.getSelectedItem();
+            txtVmax.setEnabled(calVmax.isSelected() && !(p != null && Double.isNaN(p.margen())));
+            comboEscala.setEnabled(calVmax.isSelected());
             libreLigado(librePlegado, txtPlegado);
             librePlegado.setEnabled(calVmax.isSelected());
             txtPlegado.setEnabled(calVmax.isSelected() && !librePlegado.isSelected());
@@ -287,7 +364,7 @@ public class PanelDatosExperimentales extends JPanel {
     }
 
     private void nota(GridBagConstraints g, String texto) {
-        fila(g, new JLabel("<html><div style='width:210px'><small>" + texto + "</small></div></html>"));
+        fila(g, new JLabel("<html><div style='width:200px'><small>" + texto + "</small></div></html>"));
     }
 
     private void fila(GridBagConstraints g, Component c) {

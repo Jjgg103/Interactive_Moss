@@ -19,6 +19,21 @@ HUELLAS = [os.path.join(CARPETA, "HuellasMateriales.txt")]
 N = 512
 
 
+def analizar(archivo, opc=None, calibracion=None):
+    """Preparar, descomponer, incertidumbres y verificar: el mejor modelo."""
+    opc = opc or a.Opciones()
+    vel, y, s, _ = a.preparar(archivo, calibracion)
+    mejor, _ = a.descomponer(vel, y, s, opc)
+    a.incertidumbres(vel, y, s, mejor, opc)
+    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    return mejor
+
+
+def materiales(m):
+    """Materiales de la mejor hipótesis."""
+    return set(m.hipotesis[0]["materiales"]) if m.hipotesis else set()
+
+
 def guardar(ruta, *columnas):
     np.savetxt(ruta, np.column_stack(columnas), fmt="%.6f")
     return str(ruta)
@@ -93,13 +108,47 @@ def test_referencia_libre_recupera_el_desplazamiento(tmp_path):
     # Fuente de Co en Rh: el espectro sale desplazado −0.114 mm/s respecto al α-Fe
     desplazada = ("sextete", dict(HEMATITA[1], **{"is": 0.37 - 0.114}))
     v = np.linspace(-10, 10, N)
-    vel, y, s, _ = a.preparar(guardar(tmp_path / "h.txt", v, cuentas(v, [desplazada])))
-    opc = a.Opciones(referencia_is=None)
-    mejor, _ = a.descomponer(vel, y, s, opc)
-    a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    mejor = analizar(guardar(tmp_path / "h.txt", v, cuentas(v, [desplazada])), a.Opciones(referencia_is=None))
     assert mejor.veredicto == "si"
-    assert mejor.referencia == pytest.approx(0.114, abs=0.03)
+    assert materiales(mejor) == {"hematita"}
+    assert mejor.hipotesis[0]["referencia"] == pytest.approx(0.114, abs=0.03)
+
+
+def test_escala_libre_recupera_el_factor(tmp_path):
+    # La velocidad del archivo es un 7 % menor que la real: k = 1.07
+    componentes = [ALFA_FE, HEMATITA]
+    v = np.linspace(-10, 10, N)
+    archivo = guardar(tmp_path / "e.txt", v / 1.07, cuentas(v, componentes))
+    mejor = analizar(archivo, a.Opciones(escala=(0.75, 1.25)))
+    assert mejor.veredicto == "si"
+    assert materiales(mejor) == {"alfa-Fe", "hematita"}
+    assert mejor.hipotesis[0]["escala"] == pytest.approx(1.07, abs=0.005)
+    assert mejor.confianza == "media"
+
+
+def test_escala_y_referencia_libres_con_un_doblete_es_indeterminado(tmp_path):
+    # Un doblete solo da IS y QS: con k y δ libres no queda nada para confirmar
+    doblete = ("doblete", {"is": 0.0, "qs": 0.3, "anchura": 0.25, "profundidad": 0.05, "razon": 1.0})
+    v = np.linspace(-4, 4, N)
+    mejor = analizar(guardar(tmp_path / "d.txt", v, cuentas(v, [doblete])),
+                     a.Opciones(escala=(0.5, 2.0), referencia_is=None))
+    assert mejor.veredicto in ("indeterminado", "no")
+    assert mejor.confianza in ("indeterminada", "")
+
+
+def test_formula_descarta_materiales(tmp_path):
+    v = np.linspace(-10, 10, N)
+    archivo = guardar(tmp_path / "h.txt", v, cuentas(v, [HEMATITA]))
+    con_oxigeno = analizar(archivo, a.Opciones(elementos=a.elementos_de("Fe2O3")))
+    assert materiales(con_oxigeno) == {"hematita"}
+    assert con_oxigeno.descartados == 2      # permalloy y acero tienen Ni o Cr
+    sin_oxigeno = analizar(archivo, a.Opciones(elementos=a.elementos_de("Fe, Cr, Ni")))
+    assert sin_oxigeno.veredicto == "no"     # la hematita y la magnetita quedan descartadas
+
+
+def test_elementos_de_formula():
+    assert a.elementos_de("C34H32FeN4O4") == {"C", "H", "Fe", "N", "O"}
+    assert a.elementos_de("Fe, O, C") == {"Fe", "O", "C"}
 
 
 def test_pendiente_fija(tmp_path):
@@ -131,7 +180,7 @@ HEMATITA_NX = ("Fe2O3", [(0.37, 51.7, -0.20, 1)], 3000)
 DESCONOCIDO = ("Fe2O3", [(1.05, 0, 2.6, 1)], 2000)
 
 
-@pytest.mark.parametrize("capas, vmax, veredicto, materiales", [
+@pytest.mark.parametrize("capas, vmax, veredicto, esperados", [
     ([HEMATITA_NX], 10, "si", {"hematita"}),
     ([("Fe3O4", [(0.27, 49.0, 0.0, 1), (0.67, 46.0, 0.0, 2)], 3000)], 10, "si", {"magnetita"}),
     ([FE, HEMATITA_NX], 10, "si", {"alfa-Fe", "hematita"}),
@@ -139,15 +188,13 @@ DESCONOCIDO = ("Fe2O3", [(1.05, 0, 2.6, 1)], 2000)
     ([DESCONOCIDO], 4, "no", set()),
     ([FE, DESCONOCIDO], 8, "parcial", {"alfa-Fe"}),
 ], ids=["hematita", "magnetita", "alfaFe+hematita", "acero", "desconocido", "alfaFe+desconocido"])
-def test_identifica_materiales_simulados_con_nexus(tmp_path, capas, vmax, veredicto, materiales):
+def test_identifica_materiales_simulados_con_nexus(tmp_path, capas, vmax, veredicto, esperados):
     v, y = espectro_nexus(capas, vmax)
-    vel, y, s, _ = a.preparar(guardar(tmp_path / "e.txt", v, y))
-    opc = a.Opciones()
-    mejor, _ = a.descomponer(vel, y, s, opc)
-    a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    mejor = analizar(guardar(tmp_path / "e.txt", v, y))
     assert mejor.veredicto == veredicto
-    assert {asig[0] for asig in mejor.asignacion.values()} == materiales
+    assert globals()["materiales"](mejor) == esperados
+    if veredicto != "no":
+        assert mejor.confianza == "alta"
 
 
 # ---------------------------------------------------------------- Espectros reales (opcional)
@@ -159,23 +206,23 @@ reales = pytest.mark.skipif(not ESPECTROS, reason="MOSS_ESPECTROS no está defin
 @reales
 def test_real_alfa_fe_calibrado_consigo_mismo():
     ref = os.path.join(ESPECTROS, "Fe221205.txt")
-    vel, y, s, _ = a.preparar(ref, ("alfa_fe", ref))
-    opc = a.Opciones()
-    mejor, _ = a.descomponer(vel, y, s, opc)
-    a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    mejor = analizar(ref, calibracion=("alfa_fe", ref))
     assert mejor.veredicto == "si"
-    assert {asig[0] for asig in mejor.asignacion.values()} == {"alfa-Fe"}
+    assert materiales(mejor) == {"alfa-Fe"}
+
+
+@reales
+def test_real_alfa_fe_sin_calibracion_ajusta_escala_y_referencia():
+    # Solo la velocidad máxima aproximada (±10 %) y la referencia libre: debe seguir siendo α-Fe
+    ref = os.path.join(ESPECTROS, "Fe221205.txt")
+    mejor = analizar(ref, a.Opciones(escala=(0.9, 1.1), referencia_is=None), ("vmax", 4.7, None))
+    assert "alfa-Fe" in materiales(mejor)
 
 
 @reales
 def test_real_beta_hematina_no_esta_en_la_biblioteca():
-    vel, y, s, _ = a.preparar(os.path.join(ESPECTROS, "beta-hematina-acuoso-rt.txt"),
-                              ("alfa_fe", os.path.join(ESPECTROS, "Fe221205.txt")))
-    opc = a.Opciones()
-    mejor, _ = a.descomponer(vel, y, s, opc)
-    a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    mejor = analizar(os.path.join(ESPECTROS, "beta-hematina-acuoso-rt.txt"),
+                     calibracion=("alfa_fe", os.path.join(ESPECTROS, "Fe221205.txt")))
     _, comps = a.desempaquetar(mejor.x, mejor.tipos)
     assert mejor.veredicto == "no"
     # El doblete estrecho de la β-hematina

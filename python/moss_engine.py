@@ -342,6 +342,10 @@ def main():
     p.add_argument("--referencia-is", type=float, default=0.0,
                    help="mm/s que se suman al IS para tenerlo respecto al α-Fe (p. ej. 0.114 con fuente en Rh)")
     p.add_argument("--referencia-is-libre", action="store_true", help="Ajustar la referencia del IS con la biblioteca")
+    p.add_argument("--escala-min", type=float, default=1.0,
+                   help="Escala de velocidad (velocidad real = k · medida): mínimo de k; igual al máximo = conocida")
+    p.add_argument("--escala-max", type=float, default=1.0, help="Máximo de k")
+    p.add_argument("--formula", help="Fórmula química o elementos de la muestra: descarta materiales con otros elementos")
     p.add_argument("--anchura-min", type=float, help="Anchura mínima de las líneas (mm/s)")
     p.add_argument("--pendiente", type=float, help="Pendiente de la línea base fija (por mm/s)")
     p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")
