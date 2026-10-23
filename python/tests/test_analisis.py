@@ -25,7 +25,7 @@ def analizar(archivo, opc=None, calibracion=None):
     vel, y, s, _ = a.preparar(archivo, calibracion)
     mejor, _ = a.descomponer(vel, y, s, opc)
     a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS), opc)
+    a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc)
     return mejor
 
 
@@ -156,6 +156,64 @@ def test_pendiente_fija(tmp_path):
     vel, y, s, _ = a.preparar(guardar(tmp_path / "h.txt", v, cuentas(v, [HEMATITA])))
     mejor, _ = a.descomponer(vel, y, s, a.Opciones(pendiente=0.0))
     assert mejor.x[1] == 0.0
+
+
+# ---------------------------------------------------------------- Biblioteca y temperatura
+
+def huella(nombre):
+    return next(m for m in a.leer_huellas(HUELLAS, CARPETA) if m["nombre"] == nombre)
+
+
+def componentes_de(nombre, temperatura, anchura=0.28, profundidad=0.05):
+    """Los sitios de una huella a esa temperatura como componentes para simular, con el área de
+    cada sitio proporcional a su peso."""
+    sitios = a.sitios_a_temperatura(huella(nombre), temperatura)
+    pesos = [s["peso"] or 1.0 for s in sitios]
+    return [(s["tipo"], dict(s["p"], anchura=anchura, profundidad=profundidad * w / max(pesos), razon23=2.0, razon=1.0))
+            for s, w in zip(sitios, pesos)]
+
+
+def test_valor_con_incertidumbre():
+    assert a.valor_incertidumbre("0.37(2)") == (0.37, pytest.approx(0.02))
+    assert a.valor_incertidumbre("51.7(5)") == (51.7, pytest.approx(0.5))
+    assert a.valor_incertidumbre("29.0(15)") == (29.0, pytest.approx(1.5))
+    assert a.valor_incertidumbre("-0.09") == (-0.09, None)
+
+
+def test_huellas_a_otra_temperatura():
+    magnetita = huella("magnetita")
+    assert [s["peso"] for s in magnetita["sitios"]] == [1.0, 2.0]
+    a600 = a.sitios_a_temperatura(magnetita, 600.0)
+    # El campo baja al acercarse a la temperatura de Curie y el IS baja por el Doppler de segundo orden
+    assert a600[0]["p"]["campo"] < 49.0 - 3
+    assert a600[0]["p"]["is"] < 0.27 - 0.1
+    assert a.sitios_a_temperatura(magnetita, 900.0) is None       # por encima de la temperatura de Curie
+    assert a.sitios_a_temperatura(huella("hematita"), 80.0) is None   # por debajo de la de Morin
+
+
+def test_temperatura_conocida_y_libre(tmp_path):
+    v = np.linspace(-10, 10, N)
+    archivo = guardar(tmp_path / "m.txt", v, cuentas(v, componentes_de("magnetita", 600.0)))
+    assert materiales(analizar(archivo, a.Opciones(temperatura=600.0))) == {"magnetita"}
+    assert "magnetita" not in materiales(analizar(archivo, a.Opciones(temperatura=295.0)))
+    libre = analizar(archivo, a.Opciones(temperatura=None))
+    assert materiales(libre) == {"magnetita"}
+    assert libre.hipotesis[0]["temperatura"] == pytest.approx(600.0, rel=0.1)
+
+
+def test_hematita_por_debajo_de_morin(tmp_path):
+    v = np.linspace(-10, 10, N)
+    archivo = guardar(tmp_path / "h.txt", v, cuentas(v, componentes_de("hematita (bajo Morin)", 80.0)))
+    assert materiales(analizar(archivo, a.Opciones(temperatura=80.0))) == {"hematita (bajo Morin)"}
+
+
+def test_razon_de_areas_descarta_magnetita_imposible(tmp_path):
+    # Los dos sextetes de la magnetita, pero con el sitio A tres veces más intenso que el B
+    sitios = componentes_de("magnetita", 295.0)
+    sitios[0][1]["profundidad"], sitios[1][1]["profundidad"] = 0.06, 0.02
+    v = np.linspace(-10, 10, N)
+    archivo = guardar(tmp_path / "m.txt", v, cuentas(v, sitios))
+    assert "magnetita" not in materiales(analizar(archivo))
 
 
 # ---------------------------------------------------------------- Espectros simulados con Nexus

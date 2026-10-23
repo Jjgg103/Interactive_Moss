@@ -51,6 +51,7 @@ cp -r "$(dirname "$NEXUS_ORIGEN")"/nexus-*.dist-info "$SITE/"   # metadatos (ver
     --paths python \
     --hidden-import InteractiveSpectrum \
     --hidden-import analisis \
+    --hidden-import fisica \
     --hidden-import PIL._tkinter_finder \
     --collect-all nexus \
     --exclude-module PyQt5 --exclude-module PyQt6 \

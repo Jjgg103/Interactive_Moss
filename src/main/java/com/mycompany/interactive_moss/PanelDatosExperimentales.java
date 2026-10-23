@@ -90,6 +90,8 @@ public class PanelDatosExperimentales extends JPanel {
     private final JTextField txtPendiente = campo("0.0");
     private final JCheckBox librePendiente = new JCheckBox("libre", true);
     private final JTextField txtFormula = new JTextField(14);
+    private final JTextField txtTemperatura = campo("295");
+    private final JCheckBox libreTemperatura = new JCheckBox("libre");
 
     public PanelDatosExperimentales(File espectro, boolean porCanal) {
         super(new GridBagLayout());
@@ -173,6 +175,12 @@ public class PanelDatosExperimentales extends JPanel {
 
         // ---- Muestra
         titulo(g, "Muestra");
+        fila(g, new JLabel("Temperatura de la medida"));
+        fila(g, sangria(txtTemperatura, new JLabel("K"), libreTemperatura));
+        txtTemperatura.setToolTipText("Las huellas se pasan a esta temperatura (IS por el Doppler de segundo orden, "
+                + "campo por la imanación)");
+        libreTemperatura.setToolTipText("Busca la temperatura que mejor explica el espectro con cada candidato");
+        libreLigado(libreTemperatura, txtTemperatura);
         fila(g, new JLabel("Fórmula química o elementos"));
         fila(g, sangria(txtFormula));
         nota(g, "Opcional, p. ej. «Fe2O3» o «Fe, O, C». Descarta los materiales con elementos que la "
@@ -222,6 +230,13 @@ public class PanelDatosExperimentales extends JPanel {
             a.addAll(List.of("--anchura-min", texto(anchura)));
         }
         if (!libre(librePendiente)) a.addAll(List.of("--pendiente", texto(numero(txtPendiente, "Pendiente"))));
+        if (libre(libreTemperatura)) {
+            a.add("--temperatura-libre");
+        } else {
+            double t = numero(txtTemperatura, "Temperatura");
+            if (t <= 0) throw new IllegalArgumentException("La temperatura debe ser positiva (en kelvin).");
+            a.addAll(List.of("--temperatura", texto(t)));
+        }
         String formula = getFormula();
         if (!formula.isEmpty()) {
             Set<String> desconocidos = new java.util.TreeSet<>();

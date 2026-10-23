@@ -346,6 +346,10 @@ def main():
                    help="Escala de velocidad (velocidad real = k · medida): mínimo de k; igual al máximo = conocida")
     p.add_argument("--escala-max", type=float, default=1.0, help="Máximo de k")
     p.add_argument("--formula", help="Fórmula química o elementos de la muestra: descarta materiales con otros elementos")
+    p.add_argument("--temperatura", type=float, default=295.0, help="Temperatura de la medida (K)")
+    p.add_argument("--temperatura-libre", action="store_true", help="Ajustar la temperatura con la biblioteca")
+    p.add_argument("--carpeta-datos", help="Carpeta con DebyeMateriales.txt y MagnetismoMateriales.txt "
+                   "(por defecto, la del primer archivo de huellas)")
     p.add_argument("--anchura-min", type=float, help="Anchura mínima de las líneas (mm/s)")
     p.add_argument("--pendiente", type=float, help="Pendiente de la línea base fija (por mm/s)")
     p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")

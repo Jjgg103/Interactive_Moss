@@ -55,12 +55,13 @@ public final class VerificarEspectro {
 
     /**
      * Una hipótesis: materiales de la biblioteca que explican el espectro, con la escala k y la
-     * referencia δ ajustadas (o las conocidas). probabilidad es NaN si no hay grados de libertad
-     * para confirmarla (veredicto "indeterminado"). asignaciones: componente (desde 0) → sitio.
+     * referencia δ ajustadas (o las conocidas), y la temperatura (K, la conocida o la ajustada).
+     * probabilidad es NaN si no hay grados de libertad para confirmarla (veredicto
+     * "indeterminado"). asignaciones: componente (desde 0) → sitio.
      */
     public record Hipotesis(String veredicto, String confianza, double probabilidad, int gradosLibertad,
                             double escala, double sEscala, double referencia, double sReferencia,
-                            List<String> materiales, Map<Integer, Asignacion> asignaciones) {}
+                            List<String> materiales, Map<Integer, Asignacion> asignaciones, double temperatura) {}
 
     /**
      * Una descomposición. deltaBic: BIC respecto a la mejor (0 en la mejor). datos y ajuste están
@@ -84,6 +85,11 @@ public final class VerificarEspectro {
         public boolean escalaConocida() {
             String[] e = info.getOrDefault("escala", "1;1").split(";");
             return e[0].equals(e[1]);
+        }
+
+        /** La temperatura de la medida es un dato conocido. */
+        public boolean temperaturaConocida() {
+            return !info.getOrDefault("temperatura", "295;fija").endsWith("libre");
         }
 
         /** Referencia del IS conocida, o NaN si es libre. */
@@ -195,12 +201,12 @@ public final class VerificarEspectro {
             List<Componente> comps = componentes.getOrDefault(k, List.of());
             double[][] curvas = new double[comps.size()][];
             for (int i = 0; i < curvas.length; i++) curvas[i] = columnas.get("m" + k + "c" + (i + 1));
-            // hipotesis=k;h;veredicto;confianza;probabilidad;gl;escala;σ;referencia;σ;materiales (separados por +)
+            // hipotesis=k;h;veredicto;confianza;probabilidad;gl;escala;σ;referencia;σ;materiales (separados por +);temperatura
             List<Hipotesis> hips = new ArrayList<>();
             for (String[] h : hipotesis.getOrDefault(k, List.of())) {
                 hips.add(new Hipotesis(h[2], h[3], numero(h[4]), Integer.parseInt(h[5]), numero(h[6]), numero(h[7]),
                         numero(h[8]), numero(h[9]), List.of(h[10].split("\\+")),
-                        asignaciones.getOrDefault(h[0] + ";" + h[1], Map.of())));
+                        asignaciones.getOrDefault(h[0] + ";" + h[1], Map.of()), numero(h[11])));
             }
             lista.add(new Modelo(Double.parseDouble(m[1]), Double.parseDouble(m[2]), m[3], m[4],
                     columnas.get("datos" + k), columnas.get("ajuste" + k), curvas, comps, hips));

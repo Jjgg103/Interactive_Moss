@@ -2,23 +2,36 @@
 # Archivo escrito a mano (no lo genera "moss_engine listar"); se puede ampliar o corregir.
 # Las huellas que añade el usuario desde la interfaz van a HuellasUsuario.txt, en la carpeta de trabajo.
 #
-# Formato:  nombre = material_nexus ; isótopo ; sitio | sitio | ... ; fórmula
+# Formato:  nombre = material_nexus ; isótopo ; sitio | sitio | ... ; fórmula ; opciones
 #   material_nexus   nombre en nx.lib.material para simularlo ("-" si no hay)
-#   fórmula          elementos del material (opcional): si se da la fórmula de la muestra, se
-#                    descartan los materiales con elementos que la muestra no tiene
 #   sitio            singlete IS
 #                    doblete  IS QS
 #                    sextete  IS 2ε B
-#   IS (mm/s, respecto al α-Fe), QS y 2ε (mm/s), B (T). Valores a temperatura ambiente.
+#                    IS (mm/s, respecto al α-Fe), QS y 2ε (mm/s), B (T). Cada valor puede llevar
+#                    su incertidumbre entre paréntesis: 0.37(2) = 0.37 ± 0.02 (sin ella se usa
+#                    una por defecto). @peso al final del sitio: razón de áreas entre los sitios.
+#   fórmula          elementos del material (opcional): si se da la fórmula de la muestra, se
+#                    descartan los materiales con elementos que la muestra no tiene
+#   opciones         T=295 (temperatura de los valores, K; por defecto 295)
+#                    validez=a-b (temperaturas en que vale la huella, K)
+#                    debye=θ, spin=S, orden=T_orden (si no, los de DebyeMateriales.txt y
+#                    MagnetismoMateriales.txt del material de Nexus)
+# A otra temperatura, el IS se corrige con el Doppler de segundo orden (Debye) y el campo con
+# la imanación de campo medio (Brillouin).
 #
 # Referencias: Greenwood y Gibb, "Mössbauer Spectroscopy" (1971); Gütlich, Bill y Trautwein,
-# "Mössbauer Spectroscopy and Transition Metal Chemistry" (2011).
+# "Mössbauer Spectroscopy and Transition Metal Chemistry" (2011); para la magnetita, la
+# variación de la razón de áreas entre muestras en J. Bland, tesis (Liverpool, 2002).
 
-alfa-Fe          = Fe          ; Fe57 ; sextete 0.00 0.00 33.0 ; Fe
-hematita         = Fe2O3       ; Fe57 ; sextete 0.37 -0.20 51.7 ; Fe2O3
-# Magnetita: sitio A (Fe3+ tetraédrico) y sitio B (Fe2.5+ octaédrico)
-magnetita        = Fe3O4       ; Fe57 ; sextete 0.27 -0.02 49.0 | sextete 0.67 0.00 46.0 ; Fe3O4
-# Permalloy (Ni80Fe20): valores aproximados, revisar con bibliografía
-permalloy        = Py          ; Fe57 ; sextete 0.05 0.00 29.0 ; Ni80Fe20
+alfa-Fe          = Fe          ; Fe57 ; sextete 0.00(1) 0.00(2) 33.0(2) ; Fe
+# Hematita: por encima de la transición de Morin (~260 K) 2ε < 0; por debajo, 2ε > 0 y B mayor
+hematita         = Fe2O3       ; Fe57 ; sextete 0.37(2) -0.20(3) 51.7(4) ; Fe2O3 ; validez=260-956
+# Valores aproximados a 4.2 K: revisar con bibliografía
+hematita (bajo Morin) = Fe2O3  ; Fe57 ; sextete 0.48(3) 0.40(5) 54.2(5) ; Fe2O3 ; T=4.2 validez=4-260
+# Magnetita por encima de la transición de Verwey (~120 K): sitio A (Fe3+ tetraédrico) y sitio B
+# (Fe2.5+ octaédrico), con el doble de hierro en B. La razón de áreas varía entre muestras reales.
+magnetita        = Fe3O4       ; Fe57 ; sextete 0.27(3) -0.02(3) 49.0(5) @1 | sextete 0.67(3) 0.00(5) 46.0(5) @2 ; Fe3O4 ; validez=125-858
+# Permalloy (Ni80Fe20): valores aproximados, no verificados con bibliografía
+permalloy        = Py          ; Fe57 ; sextete 0.05(5) 0.00(5) 29.0(15) ; Ni80Fe20
 # Acero inoxidable austenítico (304/316): paramagnético
-acero inoxidable = SS_enriched ; Fe57 ; singlete -0.09 ; FeCrNi
+acero inoxidable = SS_enriched ; Fe57 ; singlete -0.09(3) ; FeCrNi

@@ -92,6 +92,7 @@ Copy-Item python\HuellasMateriales.txt "$Entrada\python\"
     --paths python `
     --hidden-import InteractiveSpectrum `
     --hidden-import analisis `
+    --hidden-import fisica `
     --hidden-import PIL._tkinter_finder `
     --collect-all nexus `
     --distpath "$Build\pyinstaller\dist" `

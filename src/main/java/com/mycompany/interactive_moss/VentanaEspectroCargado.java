@@ -74,7 +74,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         @Override public Class<?> getColumnClass(int columna) { return columna == 0 ? Icon.class : Object.class; }
     };
     private final DefaultTableModel modeloCandidatos = new DefaultTableModel(
-            new Object[] {"#", "Materiales", "Prob.", "g.l.", "Escala k", "Referencia δ (mm/s)", "Confianza"}, 0) {
+            new Object[] {"#", "Materiales", "Prob.", "g.l.", "Escala k", "Referencia δ (mm/s)", "T (K)", "Confianza"}, 0) {
         @Override public boolean isCellEditable(int fila, int columna) { return false; }
     };
     private final JTable tablaCandidatos = new JTable(modeloCandidatos);
@@ -288,6 +288,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 hip.gradosLibertad(),
                 ultimo.escalaConocida() ? "conocida" : conError(hip.escala(), hip.sEscala(), 4),
                 Double.isNaN(ultimo.referenciaConocida()) ? conError(hip.referencia(), hip.sReferencia(), 3) : "conocida",
+                ultimo.temperaturaConocida() ? "conocida" : String.format("%.0f", hip.temperatura()),
                 hip.confianza()
             });
         }
