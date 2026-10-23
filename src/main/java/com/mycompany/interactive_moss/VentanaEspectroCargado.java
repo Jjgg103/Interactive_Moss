@@ -63,6 +63,8 @@ public class VentanaEspectroCargado extends JInternalFrame {
     private final JButton botonVerificar = new JButton("Verificar (Fe57)");
     private final JButton botonAnadir = new JButton("Añadir a la biblioteca...");
     private final JButton botonRefinar = new JButton("Refinar con Nexus");
+    private final JButton botonComparar = new JButton("Comparar con Nexus");
+    private static final int CANDIDATOS_COMPARAR = 3;
     private List<String> argumentosUltimos = List.of();   // datos experimentales de la última verificación
     private String isotopoVerificado = "Fe57";
     private final JComboBox<String> comboModelo = new JComboBox<>();
@@ -149,10 +151,17 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 + "(saturación, forma real de las líneas) y da la fracción de hierro en cada fase");
         botonRefinar.addActionListener(e -> refinar());
         botonRefinar.setEnabled(false);
+        botonComparar.setToolTipText("Refina con Nexus los " + CANDIDATOS_COMPARAR + " candidatos más probables y los ordena "
+                + "por el ajuste completo (desempata lo que la aproximación rápida deja igualado)");
+        botonComparar.addActionListener(e -> comparar());
+        botonComparar.setEnabled(false);
         JPanel botones = new JPanel();
         botones.setLayout(new javax.swing.BoxLayout(botones, javax.swing.BoxLayout.Y_AXIS));
         botonRefinar.setAlignmentX(1f);
+        botonComparar.setAlignmentX(1f);
         botonAnadir.setAlignmentX(1f);
+        botones.add(botonComparar);
+        botones.add(javax.swing.Box.createVerticalStrut(4));
         botones.add(botonRefinar);
         botones.add(javax.swing.Box.createVerticalStrut(4));
         botones.add(botonAnadir);
@@ -231,6 +240,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         botonVerificar.setEnabled(false);
         botonAnadir.setEnabled(false);
         botonRefinar.setEnabled(false);
+        botonComparar.setEnabled(false);
         argumentosUltimos = argumentos;
         isotopoVerificado = datos.getIsotopo();
         lblEstado.setText("Verificando...");
@@ -381,6 +391,11 @@ public class VentanaEspectroCargado extends JInternalFrame {
         String motivo = motivoSinEscala(hip);
         botonAnadir.setEnabled(sinIdentificar > 0 && motivo == null);
         botonRefinar.setEnabled(motivo == null && !m.componentes().isEmpty());
+        botonComparar.setEnabled(m.hipotesis().size() > 1);
+        botonComparar.setToolTipText(m.hipotesis().size() > 1
+                ? "Refina con Nexus los " + Math.min(CANDIDATOS_COMPARAR, m.hipotesis().size()) + " candidatos más "
+                + "probables y los ordena por el ajuste completo"
+                : "No disponible: hace falta más de un candidato");
         botonRefinar.setToolTipText(motivo != null ? "No disponible: " + motivo
                 : "Ajusta " + (hip != null ? "el candidato elegido" : "los componentes") + " con el cálculo completo de "
                 + "Nexus (saturación, forma real de las líneas) y da la fracción de hierro en cada fase");
@@ -439,33 +454,41 @@ public class VentanaEspectroCargado extends JInternalFrame {
         return lineas;
     }
 
-    // Refinamiento con Nexus del candidato elegido, en otra ventana del escritorio
-    private void refinar() {
+    // Comparación con Nexus de los mejores candidatos, en otra ventana del escritorio
+    private void comparar() {
         if (ultimo == null) return;
         int modelo = Math.max(0, comboModelo.getSelectedIndex()) + 1;
-        Hipotesis hip = hipotesisElegida();
-        int hipotesis = hip == null ? 0 : modeloElegido().hipotesis().indexOf(hip) + 1;
-        String titulo = archivo.getName() + (hip == null ? " (sin candidato)" : " — " + String.join(" + ", hip.materiales()));
+        ejecutarNexus("Comparando con Nexus...", () -> new VentanaRefinamiento(archivo.getName(),
+                VerificarEspectro.comparar(archivo, argumentosUltimos, modelo, CANDIDATOS_COMPARAR, "Comparacion_" + numero)));
+    }
+
+    /** Lo que calcula el motor con Nexus y la ventana que muestra el resultado. */
+    private interface TareaNexus {
+        VentanaRefinamiento ejecutar() throws Exception;
+    }
+
+    // Ejecuta la tarea fuera del EDT con los botones desactivados y abre su ventana en el escritorio
+    private void ejecutarNexus(String estado, TareaNexus tarea) {
         botonRefinar.setEnabled(false);
+        botonComparar.setEnabled(false);
         botonVerificar.setEnabled(false);
-        lblEstado.setText("Refinando con Nexus...");
-        List<String> argumentos = argumentosUltimos;
-        new SwingWorker<VerificarEspectro.Refinamiento, Void>() {
+        lblEstado.setText(estado);
+        new SwingWorker<VentanaRefinamiento, Void>() {
             @Override
-            protected VerificarEspectro.Refinamiento doInBackground() throws Exception {
-                return VerificarEspectro.refinar(archivo, argumentos, modelo, hipotesis, "Refinamiento_" + numero);
+            protected VentanaRefinamiento doInBackground() throws Exception {
+                return tarea.ejecutar();
             }
 
             @Override
             protected void done() {
-                botonRefinar.setEnabled(true);
                 botonVerificar.setEnabled(true);
                 lblEstado.setText(" ");
+                mostrarHipotesis();   // vuelve a activar los botones según el candidato elegido
                 try {
-                    VentanaRefinamiento v = new VentanaRefinamiento(titulo, get());
+                    VentanaRefinamiento v = get();
                     javax.swing.JDesktopPane escritorio = getDesktopPane();
                     if (escritorio != null) {
-                        int w = (int) (escritorio.getWidth() * 0.75), h = (int) (escritorio.getHeight() * 0.8);
+                        int w = (int) (escritorio.getWidth() * 0.75), h = (int) (escritorio.getHeight() * 0.85);
                         v.setBounds(getX() + 30, getY() + 30, Math.max(w, 500), Math.max(h, 400));
                         escritorio.add(v);
                         v.setVisible(true);
@@ -473,8 +496,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
                     }
                 } catch (ExecutionException ex) {
                     JOptionPane.showMessageDialog(VentanaEspectroCargado.this,
-                            "No se pudo refinar con Nexus:\n" + ex.getCause().getMessage(),
-                            "Refinar con Nexus", JOptionPane.ERROR_MESSAGE);
+                            "No se pudo calcular con Nexus:\n" + ex.getCause().getMessage(), "Nexus", JOptionPane.ERROR_MESSAGE);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 } catch (java.beans.PropertyVetoException ex) {
@@ -482,6 +504,17 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 }
             }
         }.execute();
+    }
+
+    // Refinamiento con Nexus del candidato elegido, en otra ventana del escritorio
+    private void refinar() {
+        if (ultimo == null) return;
+        int modelo = Math.max(0, comboModelo.getSelectedIndex()) + 1;
+        Hipotesis hip = hipotesisElegida();
+        int hipotesis = hip == null ? 0 : modeloElegido().hipotesis().indexOf(hip) + 1;
+        String titulo = archivo.getName() + (hip == null ? " (sin candidato)" : " — " + String.join(" + ", hip.materiales()));
+        ejecutarNexus("Refinando con Nexus...", () -> new VentanaRefinamiento(titulo,
+                VerificarEspectro.refinar(archivo, argumentosUltimos, modelo, hipotesis, "Refinamiento_" + numero)));
     }
 
     /**

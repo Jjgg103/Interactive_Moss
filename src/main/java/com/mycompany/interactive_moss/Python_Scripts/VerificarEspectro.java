@@ -185,14 +185,72 @@ public final class VerificarEspectro {
         comando.addAll(datosExperimentales);
         comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
         EjecutarPython.ejecutar(comando);
+        return leerRefinamiento(Files.readAllLines(informe, StandardCharsets.UTF_8), columnas(datos), "", "");
+    }
 
+    /** Un candidato de la comparación con Nexus (ver comparar). */
+    public record Candidato(int numero, List<String> materiales, double chi2Reducido, int parametros, double deltaBic,
+                            double probabilidad, double chi2Huellas, int explicados, Refinamiento refinamiento) {}
+
+    /**
+     * Refina con Nexus los n candidatos más probables de la descomposición modelo y los ordena
+     * por el ajuste completo (ver "moss_engine comparar"). Bloquea: llamar fuera del EDT.
+     */
+    public static List<Candidato> comparar(File archivo, List<String> datosExperimentales, int modelo, int n,
+                                           String nombre) throws IOException, InterruptedException {
+        Path datos = Configuracion.archivoTrabajo(nombre + ".txt");
+        Path informe = Configuracion.archivoTrabajo(nombre + "_informe.txt");
+        List<String> comando = Configuracion.comandoMotor();
+        comando.addAll(List.of("comparar", "--archivo", archivo.getAbsolutePath(),
+                "--modelo", String.valueOf(modelo), "--candidatos", String.valueOf(n),
+                "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
+        comando.addAll(datosExperimentales);
+        comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
+        EjecutarPython.ejecutar(comando);
+
+        List<String> lineas = Files.readAllLines(informe, StandardCharsets.UTF_8);
+        Map<String, double[]> tabla = columnas(datos);
+        List<Candidato> lista = new ArrayList<>();
+        for (String linea : lineas) {
+            if (!linea.startsWith("candidato=")) continue;
+            // h;materiales;χ² reducido;parámetros;ΔBIC;probabilidad;χ² de las huellas;explicados
+            String[] c = linea.substring("candidato=".length()).split(";", -1);
+            lista.add(new Candidato(Integer.parseInt(c[0]), List.of(c[1].split("\\+")), numero(c[2]),
+                    Integer.parseInt(c[3]), numero(c[4]), numero(c[5]), numero(c[6]), Integer.parseInt(c[7]),
+                    leerRefinamiento(lineas, tabla, c[0] + ";", c[0])));
+        }
+        if (lista.isEmpty()) throw new IOException("El motor no devolvió ningún candidato");
+        return lista;
+    }
+
+    // Columnas de una tabla con cabecera, por nombre
+    private static Map<String, double[]> columnas(Path archivo) throws IOException {
+        List<String> lineas = Files.readAllLines(archivo, StandardCharsets.UTF_8);
+        String[] cabecera = lineas.get(0).trim().split("\\s+");
+        int n = lineas.size() - 1;
+        double[][] tabla = new double[cabecera.length][n];
+        for (int i = 0; i < n; i++) {
+            String[] partes = lineas.get(i + 1).trim().split("\\s+");
+            for (int j = 0; j < cabecera.length; j++) tabla[j][i] = Double.parseDouble(partes[j]);
+        }
+        Map<String, double[]> mapa = new HashMap<>();
+        for (int j = 0; j < cabecera.length; j++) mapa.put(cabecera[j], tabla[j]);
+        return mapa;
+    }
+
+    /**
+     * Un refinamiento del informe: las líneas refinado, fase y sitio que empiezan por prefijo
+     * ("" en "refinar", "h;" para el candidato h de "comparar") y las columnas con ese sufijo.
+     */
+    private static Refinamiento leerRefinamiento(List<String> lineas, Map<String, double[]> tabla, String prefijo,
+                                                 String sufijo) throws IOException {
         String[] general = null;
         List<String[]> fases = new ArrayList<>();
         Map<Integer, List<SitioRefinado>> sitios = new HashMap<>();
-        for (String linea : Files.readAllLines(informe, StandardCharsets.UTF_8)) {
+        for (String linea : lineas) {
             int igual = linea.indexOf('=');
-            if (igual < 0) continue;
-            String[] c = linea.substring(igual + 1).split(";", -1);
+            if (igual < 0 || !linea.startsWith(prefijo, igual + 1)) continue;
+            String[] c = linea.substring(igual + 1 + prefijo.length()).split(";", -1);
             switch (linea.substring(0, igual)) {
                 case "refinado" -> general = c;
                 case "fase" -> fases.add(c);
@@ -211,17 +269,11 @@ public final class VerificarEspectro {
             lista.add(new FaseRefinada(f[0], f[1], numero(f[2]), numero(f[3]), numero(f[4]), numero(f[5]),
                     "si".equals(f[6]), numero(f[7]), sitios.getOrDefault(j + 1, List.of())));
         }
-        List<String> lineas = Files.readAllLines(datos, StandardCharsets.UTF_8);
-        int n = lineas.size() - 1, columnas = 3 + lista.size();
-        double[][] tabla = new double[columnas][n];
-        for (int i = 0; i < n; i++) {
-            String[] partes = lineas.get(i + 1).trim().split("\\s+");
-            for (int j = 0; j < columnas; j++) tabla[j][i] = Double.parseDouble(partes[j]);
-        }
         double[][] curvas = new double[lista.size()][];
-        for (int j = 0; j < curvas.length; j++) curvas[j] = tabla[3 + j];
+        for (int j = 0; j < curvas.length; j++) curvas[j] = tabla.get("fase" + (j + 1) + sufijo);
         return new Refinamiento(numero(general[0]), Integer.parseInt(general[1]), numero(general[2]), numero(general[3]),
-                numero(general[4]), numero(general[5]), tabla[0], tabla[1], tabla[2], curvas, lista);
+                numero(general[4]), numero(general[5]), tabla.get("velocidad" + sufijo), tabla.get("datos" + sufijo),
+                tabla.get("ajuste" + sufijo), curvas, lista);
     }
 
     /**

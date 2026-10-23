@@ -310,6 +310,22 @@ def test_refinamiento_recupera_la_fraccion_de_cada_fase(tmp_path):
     assert r["chi2_reducido"] < 1.2
 
 
+def test_comparacion_con_nexus_ordena_los_candidatos(tmp_path):
+    pytest.importorskip("nexus")
+    import refinar
+    v, y = espectro_nexus([FE, HEMATITA_NX], 10)
+    vel, y, s, _ = a.preparar(guardar(tmp_path / "e.txt", v, y))
+    opc = a.Opciones()
+    mejor, _ = a.descomponer(vel, y, s, opc)
+    a.incertidumbres(vel, y, s, mejor, opc)
+    usados = a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc)
+    resultados, pesos, maximo, _ = refinar.comparar(vel, y, s, mejor, usados, opc, 3)
+    assert set(resultados[0][1]["materiales"]) == {"alfa-Fe", "hematita"}
+    assert pesos[0] > 0.9 and maximo == 2
+    # Un candidato que explica menos componentes no compite aunque ajuste igual (capa sin identificar)
+    assert all(p == 0 for (_, hip, _), p in zip(resultados, pesos) if hip["explicados"] < maximo)
+
+
 # ---------------------------------------------------------------- Otros isótopos (¹¹⁹Sn)
 
 @pytest.fixture

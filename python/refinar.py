@@ -150,6 +150,36 @@ def construir_fases(m, hip, materiales, escala, referencia, temperatura):
     return fases, reales
 
 
+def discrepancia_huellas(m, hip, materiales, fases, errores, temperatura):
+    """
+    χ² entre los parámetros refinados de los sitios identificados y los de sus huellas (a la
+    temperatura de la medida), con la incertidumbre del refinamiento y la de la huella, como en
+    la verificación. Sin él, comparar candidatos no tendría sentido: el refinamiento mueve los
+    parámetros libremente y cualquier material acabaría ajustando igual.
+    """
+    if hip is None:
+        return 0.0
+    por_nombre = {mat["nombre"]: mat for mat in materiales}
+    total = 0.0
+    for fase in fases:
+        mat = por_nombre.get(fase["nombre"])
+        if mat is None:
+            continue
+        sitios = analisis.sitios_a_temperatura(mat, temperatura) or mat["sitios"]
+        for i, h in zip(fase["componentes"], fase["sitios"]):
+            k = hip["asignacion"][i][1] - 1
+            tipo = m.tipos[i]
+            c = {"is": h.isomer.value, "qs": abs(h.quadrupole.value) if analisis.base(tipo) == "doblete" else h.quadrupole.value,
+                 "campo": h.magnetic_field.value}
+            s = {"is": errores.get(h.isomer.id, 0.0), "qs": errores.get(h.quadrupole.id, 0.0),
+                 "campo": errores.get(h.magnetic_field.id, 0.0)}
+            filas = analisis.filas(tipo, c, s, sitios[k])
+            if filas:
+                o, so, r, sh, _, _ = np.array(filas, dtype=float).T
+                total += float(np.sum((o - r) ** 2 / (so ** 2 + sh ** 2)))
+    return total
+
+
 def calcular(capas, velocidad):
     import nexus as nx
 
@@ -235,6 +265,8 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
                                 + sum((sigma_hierro[j] * hierro[i] / total ** 2) ** 2 for j in range(len(fases)) if j != i)
                                 for i in range(len(fases))])
 
+    chi2_huella = discrepancia_huellas(m, hip, materiales, fases, errores, temperatura)
+
     # Curva de cada fase sola (su capa), normalizada a 1 fuera de las líneas
     curvas = []
     for f in fases:
@@ -243,23 +275,64 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
 
     return {"velocidad": velocidad, "datos": y / fondo, "ajuste": curva / fondo, "curvas": curvas,
             "fases": fases, "fracciones": fracciones, "sigma_fracciones": sigma_fracciones,
-            "errores": errores, "chi2_reducido": chi2 / max(len(y) - n_param, 1), "parametros": n_param,
+            "errores": errores, "chi2": chi2, "chi2_huella": chi2_huella,
+            "bic": chi2 + chi2_huella + n_param * np.log(len(y)),
+            "chi2_reducido": chi2 / max(len(y) - n_param, 1), "parametros": n_param,
             "duracion": duracion, "escala": escala, "referencia": referencia, "temperatura": temperatura}
 
 
-def comando_refinar(args):
-
-    inicio = time.perf_counter()
+def preparar_modelo(args):
+    """Repite la verificación con los mismos argumentos (es determinista) y devuelve los datos,
+    la descomposición elegida (--modelo) ya comparada con la biblioteca y las opciones."""
     opc, calibracion, carpeta = analisis.configurar(args)
     v, y, sigma, _ = analisis.preparar(args.archivo, calibracion)
     mejor, alternativas = analisis.descomponer(v, y, sigma, opc)
     modelos = [mejor] + alternativas
     if not 1 <= args.modelo <= len(modelos):
-        raise SystemExit(f"refinar: no hay descomposición {args.modelo}")
+        raise SystemExit(f"no hay descomposición {args.modelo}")
     m = modelos[args.modelo - 1]
     materiales = analisis.leer_huellas(args.huellas, carpeta)
     analisis.incertidumbres(v, y, sigma, m, opc)
     usados = analisis.verificar(m, materiales, opc, args.isotopo)
+    return v, y, sigma, m, usados, opc
+
+
+def columnas_refinamiento(r, sufijo=""):
+    """Columnas de la tabla de datos de un refinamiento (con sufijo, para varios candidatos)."""
+    columnas = [r["velocidad"], r["datos"], r["ajuste"]] + r["curvas"]
+    nombres = [f"velocidad{sufijo}", f"datos{sufijo}", f"ajuste{sufijo}"] + \
+              [f"fase{j + 1}{sufijo}" for j in range(len(r["fases"]))]
+    return columnas, nombres
+
+
+def escribir_refinamiento(f, r, m, prefijo=""):
+    """Líneas del informe de un refinamiento; con prefijo ("h;"), las de un candidato de la comparación."""
+    def valor(var, decimales):
+        return f"{var.value:.{decimales}f};{r['errores'].get(var.id, 0.0):.{decimales}f}" if var.fit else f"{var.value:.{decimales}f};"
+
+    # refinado=χ² reducido;parámetros ajustados;segundos del ajuste;escala;referencia;temperatura
+    f.write(f"refinado={prefijo}{r['chi2_reducido']:.4f};{r['parametros']};{r['duracion']:.2f};"
+            f"{r['escala']:.5f};{r['referencia']:.4f};{r['temperatura']:.1f}\n")
+    # fase=nombre;material_nexus;fracción;σ;espesor (nm);σ;composición fiable (si/no);f de Lamb-Mössbauer
+    # sitio=fase (desde 1);componente (desde 1);tipo;IS;σ;QS;σ;B;σ;ensanchamiento;σ;peso
+    for j, (fase, fr, sfr) in enumerate(zip(r["fases"], r["fracciones"], r["sigma_fracciones"]), start=1):
+        mat = fase["material"]
+        f_lm = mat.lamb_moessbauer.value if mat.lamb_moessbauer is not None else float("nan")
+        f.write(f"fase={prefijo}{fase['nombre']};{fase['nexus']};{fr:.4f};{sfr:.4f};{valor(fase['capa'].thickness, 1)};"
+                f"{'si' if fase['fiable'] else 'no'};{f_lm:.3f}\n")
+        for i, h in zip(fase["componentes"], fase["sitios"]):
+            tipo = m.tipos[i]
+            b = analisis.base(tipo)
+            # El QS del doblete en valor absoluto (su signo solo codifica la textura)
+            qs = valor(h.quadrupole, 4).lstrip("-") if b == "doblete" else valor(h.quadrupole, 4) if b == "sextete" else ";"
+            campo = valor(h.magnetic_field, 3) if b == "sextete" else ";"
+            f.write(f"sitio={prefijo}{j};{i + 1};{tipo};{valor(h.isomer, 4)};{qs};{campo};{valor(h.broadening, 3)};"
+                    f"{h.weight.value:.4f}\n")
+
+
+def comando_refinar(args):
+    inicio = time.perf_counter()
+    v, y, sigma, m, usados, opc = preparar_modelo(args)
     hip = None
     if args.hipotesis > 0:
         if args.hipotesis > len(m.hipotesis):
@@ -269,31 +342,68 @@ def comando_refinar(args):
         raise SystemExit("refinar: sin candidato, la escala de velocidad o la referencia del IS no se conocen")
     r = refinar(v, y, sigma, m, hip, usados, opc)
 
-    columnas = [r["velocidad"], r["datos"], r["ajuste"]] + r["curvas"]
-    nombres = ["velocidad", "datos", "ajuste"] + [f"fase{j + 1}" for j in range(len(r["fases"]))]
+    columnas, nombres = columnas_refinamiento(r)
     np.savetxt(args.salida_datos, np.column_stack(columnas), fmt="%.8g", header=" ".join(nombres), comments="")
-
-    def valor(var, decimales):
-        return f"{var.value:.{decimales}f};{r['errores'].get(var.id, 0.0):.{decimales}f}" if var.fit else f"{var.value:.{decimales}f};"
-
     with open(args.salida_informe, "w", encoding="utf-8") as f:
-        # refinado=χ² reducido;parámetros ajustados;segundos del ajuste;escala;referencia;temperatura
-        f.write(f"refinado={r['chi2_reducido']:.4f};{r['parametros']};{r['duracion']:.2f};"
-                f"{r['escala']:.5f};{r['referencia']:.4f};{r['temperatura']:.1f}\n")
-        # fase=nombre;material_nexus;fracción de Fe;σ;espesor (nm);σ;composición fiable (si/no);f de Lamb-Mössbauer
-        # sitio=fase (desde 1);componente (desde 1);tipo;IS;σ;QS;σ;B;σ;ensanchamiento;σ;peso
-        for j, (fase, fr, sfr) in enumerate(zip(r["fases"], r["fracciones"], r["sigma_fracciones"]), start=1):
-            mat = fase["material"]
-            f_lm = mat.lamb_moessbauer.value if mat.lamb_moessbauer is not None else float("nan")
-            f.write(f"fase={fase['nombre']};{fase['nexus']};{fr:.4f};{sfr:.4f};{valor(fase['capa'].thickness, 1)};"
-                    f"{'si' if fase['fiable'] else 'no'};{f_lm:.3f}\n")
-            for i, h in zip(fase["componentes"], fase["sitios"]):
-                tipo = m.tipos[i]
-                b = analisis.base(tipo)
-                # El QS del doblete en valor absoluto (su signo solo codifica la textura)
-                qs = valor(h.quadrupole, 4).lstrip("-") if b == "doblete" else valor(h.quadrupole, 4) if b == "sextete" else ";"
-                campo = valor(h.magnetic_field, 3) if b == "sextete" else ";"
-                f.write(f"sitio={j};{i + 1};{tipo};{valor(h.isomer, 4)};{qs};{campo};{valor(h.broadening, 3)};"
-                        f"{h.weight.value:.4f}\n")
+        escribir_refinamiento(f, r, m)
     print(f"Refinamiento con Nexus: χ² reducido {r['chi2_reducido']:.3f}, {r['parametros']} parámetros, "
           f"ajuste {r['duracion']:.1f} s, total {time.perf_counter() - inicio:.1f} s")
+
+
+def comparar(v, y, sigma, m, usados, opc, n):
+    """
+    Refina con Nexus los n candidatos más probables de m y los ordena: primero los que explican
+    más componentes (como en la verificación: un candidato parcial deja los demás en capas sin
+    identificar, con parámetros libres, y ajustaría igual de bien); entre ellos decide el BIC
+    (χ² de los datos y de las huellas y número de parámetros). Devuelve [(h, hipótesis,
+    refinamiento)] ordenados, su probabilidad relativa exp(-ΔBIC/2) normalizada (0 si explican
+    menos), los componentes que explica el mejor y su BIC.
+    """
+    candidatos = m.hipotesis[:n]
+    if not candidatos:
+        raise SystemExit("comparar: ningún material de la biblioteca encaja: no hay candidatos que comparar")
+    resultados = []
+    for h, hip in enumerate(candidatos, start=1):
+        try:
+            resultados.append((h, hip, refinar(v, y, sigma, m, hip, usados, opc)))
+        except Exception as e:   # un candidato que Nexus no puede construir no impide comparar los demás
+            print(f"Candidato {h} ({' + '.join(hip['materiales'])}) sin refinar: {e}")
+    if not resultados:
+        raise SystemExit("comparar: no se pudo refinar ningún candidato")
+    resultados.sort(key=lambda t: (-t[1]["explicados"], t[2]["bic"]))
+    maximo = resultados[0][1]["explicados"]
+    bic_min = min(r["bic"] for _, hip, r in resultados if hip["explicados"] == maximo)
+    pesos = np.array([np.exp(-(r["bic"] - bic_min) / 2) if hip["explicados"] == maximo else 0.0
+                      for _, hip, r in resultados])
+    return resultados, pesos / pesos.sum(), maximo, bic_min
+
+
+def comando_comparar(args):
+    """
+    Paso final de la verificación: refina con Nexus los N candidatos más probables del ajuste
+    rápido y los ordena por el BIC del ajuste completo. La aproximación de absorbente delgado
+    puede dejar empatados candidatos que el cálculo completo (saturación, factores de
+    Lamb-Mössbauer, forma de las líneas) distingue. La probabilidad relativa de cada uno es
+    exp(-ΔBIC/2), normalizada.
+    """
+    inicio = time.perf_counter()
+    v, y, sigma, m, usados, opc = preparar_modelo(args)
+    resultados, pesos, maximo, bic_min = comparar(v, y, sigma, m, usados, opc, args.candidatos)
+
+    columnas, nombres = [], []
+    for h, _, r in resultados:
+        c, n = columnas_refinamiento(r, str(h))
+        columnas += c
+        nombres += n
+    np.savetxt(args.salida_datos, np.column_stack(columnas), fmt="%.8g", header=" ".join(nombres), comments="")
+    with open(args.salida_informe, "w", encoding="utf-8") as f:
+        # candidato=h;materiales (separados por +);χ² reducido;parámetros;ΔBIC;probabilidad relativa;
+        #   χ² de las huellas;componentes explicados  (ΔBIC vacío si explica menos componentes que el mejor)
+        for (h, hip, r), peso in zip(resultados, pesos):
+            delta = f"{r['bic'] - bic_min:.2f}" if hip["explicados"] == maximo else ""
+            f.write(f"candidato={h};{'+'.join(hip['materiales'])};{r['chi2_reducido']:.4f};{r['parametros']};"
+                    f"{delta};{peso:.4f};{r['chi2_huella']:.2f};{hip['explicados']}\n")
+            escribir_refinamiento(f, r, m, f"{h};")
+    mejor = resultados[int(np.argmax(pesos))]
+    print(f"Comparación con Nexus: {len(resultados)} candidato(s), el mejor {' + '.join(mejor[1]['materiales'])} "
+          f"({max(pesos):.0%}), {time.perf_counter() - inicio:.1f} s")
