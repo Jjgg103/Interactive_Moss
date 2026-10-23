@@ -60,20 +60,28 @@ PARAMETROS = {
     "singlete": ["is", "anchura", "profundidad"],
     "doblete": ["is", "qs", "anchura", "profundidad", "razon"],
     "sextete": ["is", "qs", "campo", "anchura", "profundidad", "razon23"],
+    # Con una distribución gaussiana del QS o del campo (desviación típica sigma_qs, sigma_campo):
+    # líneas anchas de muestras desordenadas, partículas pequeñas o sitios poco definidos
+    "doblete_dist": ["is", "qs", "sigma_qs", "anchura", "profundidad", "razon"],
+    "sextete_dist": ["is", "qs", "campo", "sigma_campo", "anchura", "profundidad", "razon23"],
 }
 # Intervalos físicos del Fe57: un ajuste fuera de ellos estaría imitando otra cosa (ruido, línea base)
 LIMITES = {
     "is": (-0.5, 1.6), "qs": (-4.0, 4.0), "campo": (5.0, 60.0), "anchura": (0.15, 3.0),
     "profundidad": (0.0, 1.0), "razon23": (0.0, 4.0), "razon": (0.25, 4.0),
+    "sigma_qs": (0.0, 2.0), "sigma_campo": (0.0, 15.0),
 }
 # Un sextete muy ancho imita una línea base curva o una absorción ancha sin estructura: se limita
-LIMITES_TIPO = {"sextete": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)}}
+LIMITES_TIPO = {"sextete": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)},
+                "sextete_dist": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)}}
+# Valor inicial de la distribución al probar la versión con distribución de un componente
+SIGMA_INICIAL = {"sigma_qs": 0.2, "sigma_campo": 2.0}
 # Línea base: base · (1 + pendiente · v), por si el espectro no está bien plegado o normalizado
 LIMITE_PENDIENTE = 0.02   # por mm/s
 # Desplazamiento de la referencia del IS cuando no se conoce
 LIMITE_REFERENCIA = 0.5   # mm/s
 # Parámetros que cambian con la escala de velocidad (el IS, además, con la referencia)
-ESCALAN = ("is", "qs", "campo", "anchura")
+ESCALAN = ("is", "qs", "campo", "anchura", "sigma_qs", "sigma_campo")
 MAX_HIPOTESIS = 5
 CHI2_INDETERMINADA = 4.0   # sin grados de libertad, la hipótesis vale si el ajuste no se sale de sus límites
 # Temperatura: la de las huellas sin T=..., la de Debye si no se conoce y la rejilla con la
@@ -335,8 +343,14 @@ def preparar(ruta, calibracion=None):
 
 # ---------------------------------------------------------------- 2. Descomponer
 
+def base(tipo):
+    """Tipo sin distribución: 'sextete_dist' → 'sextete'."""
+    return tipo.removesuffix("_dist")
+
+
 def lineas(tipo, p):
     """Posiciones y profundidades relativas de las líneas de un componente."""
+    tipo = base(tipo)
     if tipo == "singlete":
         return np.array([p["is"]]), np.array([1.0])
     if tipo == "doblete":
@@ -347,12 +361,36 @@ def lineas(tipo, p):
     return pos, np.array([3.0, p["razon23"], 1.0, 1.0, p["razon23"], 3.0]) / 3.0
 
 
+def anchos_gaussianos(tipo, p):
+    """Desviación típica gaussiana de cada línea por la distribución (None si no hay): con una
+    distribución del QS, ±σ_QS/2 en las dos líneas; con una del campo, cada línea se ensancha
+    en proporción a lo que se separa del centro (las exteriores más que las interiores)."""
+    if tipo == "doblete_dist":
+        return np.full(2, p["sigma_qs"] / 2)
+    if tipo == "sextete_dist":
+        return np.abs(LINEAS_ALFA_FE) / CAMPO_ALFA_FE * p["sigma_campo"]
+    return None
+
+
+def _voigt(v, centro, gauss, anchura):
+    """Lorentziana de anchura total 'anchura' convolucionada con una gaussiana, con la misma área
+    que la lorentziana de altura 1: la distribución ensancha la línea sin cambiar su área (las
+    áreas siguen en 3:2:1 aunque cada línea se ensanche distinto). Con gauss = 0 es la lorentziana."""
+    from scipy.special import voigt_profile
+
+    return voigt_profile(v - centro, gauss, anchura / 2) * np.pi * anchura / 2
+
+
 def absorcion(v, tipo, p):
     pos, rel = lineas(tipo, p)
-    return p["profundidad"] * sum(r * lorentziana(v, x, p["anchura"]) for x, r in zip(pos, rel))
+    gauss = anchos_gaussianos(tipo, p)
+    if gauss is None:
+        return p["profundidad"] * sum(r * lorentziana(v, x, p["anchura"]) for x, r in zip(pos, rel))
+    return p["profundidad"] * sum(r * _voigt(v, x, g, p["anchura"]) for x, r, g in zip(pos, rel, gauss))
 
 
 def area(tipo, p):
+    """Área de absorción: π·Γ/2 por cada línea de altura 1 (la distribución no la cambia)."""
     _, rel = lineas(tipo, p)
     return p["profundidad"] * np.pi * p["anchura"] / 2 * rel.sum()
 
@@ -484,12 +522,13 @@ def en_limite(tipo, p, opc):
     """Un componente con el IS, el QS o la anchura en el límite del intervalo físico no es real:
     está imitando otra cosa (la línea base, ruido en el borde del espectro). La anchura mínima
     dada por el usuario sí se puede alcanzar: es la del equipo."""
-    for nombre in ("is", "qs", "anchura"):
+    for nombre in ("is", "qs", "anchura", "sigma_qs", "sigma_campo"):
         if nombre not in p:
             continue
         a, b = opc.limites(tipo, nombre)
         margen = 1e-3 * (b - a)
         if p[nombre] > b - margen or (p[nombre] < a + margen and not (nombre == "anchura" and opc.anchura_min)):
+            # Una distribución nula es el componente sin distribución: ese ya se probó
             return True
     return False
 
@@ -511,15 +550,29 @@ def ampliar(v, y, sigma, m, opc):
     for _, tipo, xa in rapidos[:FINALISTAS]:
         nuevos = m.tipos + [tipo]
         xc, chi2c = ajustar(v, y, sigma, nuevos, np.concatenate([xa[:2], m.x[2:], xa[2:]]), opc)
-        if not en_limite(tipo, desempaquetar(xc, nuevos)[1][-1], opc):
-            hijos.append(Modelo(nuevos, xc, chi2c, chi2c + len(xc) * np.log(len(v))))
+        if en_limite(tipo, desempaquetar(xc, nuevos)[1][-1], opc):
+            continue
+        hijos.append(Modelo(nuevos, xc, chi2c, chi2c + len(xc) * np.log(len(v))))
+        # La versión con distribución del mismo componente, partiendo de su ajuste: el BIC
+        # decide si el parámetro de más merece la pena
+        if tipo in ("doblete", "sextete"):
+            con_dist = tipo + "_dist"
+            nuevo = desempaquetar(xc, nuevos)[1][-1]
+            sigma_ = next(n for n in PARAMETROS[con_dist] if n.startswith("sigma_"))
+            nuevo[sigma_] = SIGMA_INICIAL[sigma_]
+            tipos_d = m.tipos + [con_dist]
+            x0 = np.concatenate([xc[:-len(PARAMETROS[tipo])], [nuevo[n] for n in PARAMETROS[con_dist]]])
+            xd, chi2d = ajustar(v, y, sigma, tipos_d, x0, opc)
+            if not en_limite(con_dist, desempaquetar(xd, tipos_d)[1][-1], opc):
+                hijos.append(Modelo(tipos_d, xd, chi2d, chi2d + len(xd) * np.log(len(v))))
     return hijos
 
 
 def firma(m):
-    """Para reconocer descomposiciones equivalentes (mismos componentes, en otro orden)."""
+    """Para reconocer descomposiciones equivalentes (mismos componentes, en otro orden; con o sin
+    distribución cuentan como el mismo componente: la tabla del mejor ya dice si la tiene)."""
     _, comps = desempaquetar(m.x, m.tipos)
-    return tuple(sorted((t, round(float(c["is"]), 1), round(abs(float(c.get("qs", 0))), 1), round(float(c.get("campo", 0))))
+    return tuple(sorted((base(t), round(float(c["is"]), 1), round(abs(float(c.get("qs", 0))), 1), round(float(c.get("campo", 0))))
                         for t, c in zip(m.tipos, comps)))
 
 
@@ -558,7 +611,15 @@ def descomponer(v, y, sigma, opc=None):
         if mejor.bic - hijos[0].bic < MEJORA_BIC:
             break
         mejor = hijos[0]
-        haz = hijos[:HAZ]
+        # Los HAZ mejores con firmas distintas: un componente con y sin distribución es el mismo
+        # camino y no debe ocupar dos plazas del haz
+        haz, firmas = [], set()
+        for h in hijos:
+            if firma(h) not in firmas:
+                firmas.add(firma(h))
+                haz.append(h)
+            if len(haz) == HAZ:
+                break
 
     alternativas, vistas = [], {firma(mejor)}
     for m in sorted(todos, key=lambda m: m.bic):
@@ -619,6 +680,8 @@ def leer_huellas(rutas, carpeta_datos=None):
         T=295          temperatura de los valores (K; por defecto, ambiente)
         validez=4-260  intervalo de temperaturas en que vale la huella (K)
         debye=420      temperatura de Debye (K), para el Doppler de segundo orden
+        densidad=4.1   densidad (g/cm³): con la fórmula, permite refinar con Nexus un material
+                       que no está en su biblioteca
         spin=5/2 orden=956   orden magnético (campo medio), para el campo a otra temperatura
     Sin debye, spin u orden se usan los de DebyeMateriales.txt y MagnetismoMateriales.txt del
     material de Nexus. Sin fórmula, el material no se puede descartar por elementos.
@@ -666,6 +729,8 @@ def leer_huellas(rutas, carpeta_datos=None):
                 "t_ref": float(opciones.get("T", TEMPERATURA_AMBIENTE)), "validez": validez,
                 "debye": float(opciones["debye"]) if "debye" in opciones else debye.get(nexus, DEBYE_DEFECTO),
                 "orden": orden,
+                "formula": formula,
+                "densidad": float(opciones["densidad"]) if "densidad" in opciones else None,
             })
     return materiales
 
@@ -717,7 +782,7 @@ def filas(tipo, c, s, sitio):
     SIGMA_QS_SINGLETE); entre dos singletes solo cuenta el IS. La incertidumbre de la huella es
     la suya si la tiene, o la de SIGMA_HUELLA.
     """
-    tipo_sitio, ref, sref = sitio["tipo"], sitio["p"], sitio["s"]
+    tipo, tipo_sitio, ref, sref = base(tipo), sitio["tipo"], sitio["p"], sitio["s"]
     if (tipo == "sextete") != (tipo_sitio == "sextete"):
         return None
 
@@ -983,8 +1048,8 @@ def comando_verificar(args):
     # normalizados por su línea base y la transmisión de cada componente
     columnas, nombres = [v], ["velocidad"]
     for k, m in enumerate(modelos, start=1):
-        base, comps = desempaquetar(m.x, m.tipos)
-        fondo = base[0] * (1 + base[1] * v)
+        linea_base, comps = desempaquetar(m.x, m.tipos)
+        fondo = linea_base[0] * (1 + linea_base[1] * v)
         columnas += [y / fondo, modelo(v, m.x, m.tipos) / fondo]
         columnas += [1 - absorcion(v, t, c) for t, c in zip(m.tipos, comps)]
         nombres += [f"datos{k}", f"ajuste{k}"] + [f"m{k}c{i + 1}" for i in range(len(m.tipos))]
@@ -1025,7 +1090,8 @@ def comando_verificar(args):
         for a in avisos:
             f.write(f"aviso={a}\n")
         # modelo=k;BIC respecto al mejor;χ² reducido;veredicto;confianza
-        # componente=k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ   (valores medidos: sin k ni δ)
+        # componente=k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;distribución;σ   (valores medidos: sin k ni δ;
+        #   distribución: desviación típica gaussiana del QS o del campo, vacía si no hay)
         # hipotesis=k;h;veredicto;confianza;probabilidad;gl;escala;σ;referencia;σ;materiales (separados por +);temperatura
         # asignacion=k;h;componente (desde 1);material;sitio;material_nexus;probabilidad
         for k, m in enumerate(modelos, start=1):
@@ -1034,10 +1100,12 @@ def comando_verificar(args):
             _, comps = desempaquetar(m.x, m.tipos)
             _, sig = desempaquetar(m.sigma, m.tipos)
             for i, (t, c, s) in enumerate(zip(m.tipos, comps, sig)):
-                qs = fmt(abs(c["qs"]) if t == "doblete" else c["qs"], s["qs"], 4) if "qs" in c else ";"
+                qs = fmt(abs(c["qs"]) if base(t) == "doblete" else c["qs"], s["qs"], 4) if "qs" in c else ";"
                 campo = fmt(c["campo"], s["campo"], 3) if "campo" in c else ";"
+                nombre_dist = next((n for n in c if n.startswith("sigma_")), None)
+                dist = fmt(c[nombre_dist], s[nombre_dist], 4) if nombre_dist else ";"
                 f.write(f"componente={k};{t};{fmt(c['is'], s['is'], 4)};{qs};{campo};"
-                        f"{fmt(c['anchura'], s['anchura'], 4)};{fmt(m.fracciones[i], m.sigma_fracciones[i], 4)}\n")
+                        f"{fmt(c['anchura'], s['anchura'], 4)};{fmt(m.fracciones[i], m.sigma_fracciones[i], 4)};{dist}\n")
             for h, hip in enumerate(m.hipotesis, start=1):
                 prob = "" if hip["probabilidad"] is None else f"{hip['probabilidad']:.4f}"
                 f.write(f"hipotesis={k};{h};{hip['veredicto']};{hip['confianza']};{prob};{hip['gl']};"

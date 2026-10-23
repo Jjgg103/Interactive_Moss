@@ -218,7 +218,8 @@ def test_razon_de_areas_descarta_magnetita_imposible(tmp_path):
 
 # ---------------------------------------------------------------- Espectros simulados con Nexus
 
-def espectro_nexus(capas, vmax):
+def espectro_nexus(capas, vmax, fwhm_campo=0.0):
+    """Espectro calculado con Nexus; fwhm_campo > 0: distribución gaussiana del campo (T)."""
     nx = pytest.importorskip("nexus")
     v = np.linspace(-vmax, vmax, N)
     muestra = []
@@ -226,6 +227,9 @@ def espectro_nexus(capas, vmax):
         m = nx.Material.Template(getattr(nx.lib.material, material))
         m.hyperfine_sites = [nx.Hyperfine(magnetic_field=b, isotropic=True, isomer=is_, quadrupole=q, weight=w)
                              for is_, b, q, w in sitios]
+        if fwhm_campo > 0:
+            for h in m.hyperfine_sites:
+                h.SetMagneticFieldDistribution(nx.lib.distribution.Gaussian(41, fwhm_campo))
         muestra.append(nx.Layer(material=m, thickness=espesor))
     exp = nx.Experiment(beam=nx.Beam(polarization=0), objects=[nx.Sample(layers=muestra)],
                         isotope=nx.lib.moessbauer.Fe57)
@@ -253,6 +257,21 @@ def test_identifica_materiales_simulados_con_nexus(tmp_path, capas, vmax, veredi
     assert globals()["materiales"](mejor) == esperados
     if veredicto != "no":
         assert mejor.confianza == "alta"
+
+
+def test_distribucion_de_campo_simulada_con_nexus(tmp_path):
+    # Hematita con una distribución gaussiana del campo de σ = 2 T (FWHM 4.71 T)
+    v, y = espectro_nexus([HEMATITA_NX], 10, fwhm_campo=4.71)
+    vel, y, s, _ = a.preparar(guardar(tmp_path / "d.txt", v, y))
+    opc = a.Opciones()
+    mejor, _ = a.descomponer(vel, y, s, opc)
+    a.incertidumbres(vel, y, s, mejor, opc)
+    a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc)
+    _, comps = a.desempaquetar(mejor.x, mejor.tipos)
+    assert mejor.tipos == ["sextete_dist"]
+    assert comps[0]["sigma_campo"] == pytest.approx(2.0, abs=0.15)
+    assert comps[0]["campo"] == pytest.approx(51.7, abs=0.2)
+    assert materiales(mejor) == {"hematita"}
 
 
 # ---------------------------------------------------------------- Espectros reales (opcional)

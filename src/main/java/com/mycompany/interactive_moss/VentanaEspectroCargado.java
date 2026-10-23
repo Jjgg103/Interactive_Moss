@@ -322,7 +322,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 material = "— sin identificar —";
             }
             modeloTabla.addRow(new Object[] {
-                GraficoSolapamiento.icono(GraficoAjuste.colorComponente(i), 12), c.tipo(),
+                GraficoSolapamiento.icono(GraficoAjuste.colorComponente(i), 12), c.descripcion(),
                 conError(c.isomerShift(), c.sIsomerShift(), 3), conError(c.qs(), c.sQs(), 3),
                 conError(c.campo(), c.sCampo(), 2), conError(c.anchura(), c.sAnchura(), 3),
                 conError(100 * c.fraccion(), 100 * c.sFraccion(), 1), material,
@@ -462,12 +462,15 @@ public class VentanaEspectroCargado extends JInternalFrame {
 
         JTextField txtNombre = new JTextField(archivo.getName().replaceFirst("\\.[^.]*$", ""), 20);
         JTextField txtFormula = new JTextField(datos.getFormula(), 20);
+        JTextField txtDensidad = new JTextField(8);
         JPanel dialogo = new JPanel(new java.awt.GridLayout(0, 1, 2, 2));
         dialogo.add(new JLabel(nuevos.size() + " sitio(s): " + String.join(" | ", nuevos.stream().map(Componente::huella).toList())));
         dialogo.add(new JLabel("Nombre del material nuevo:"));
         dialogo.add(txtNombre);
         dialogo.add(new JLabel("Fórmula química (opcional, para descartarlo por elementos):"));
         dialogo.add(txtFormula);
+        dialogo.add(new JLabel("Densidad en g/cm³ (opcional, para refinarlo con Nexus):"));
+        dialogo.add(txtDensidad);
         if (JOptionPane.showConfirmDialog(this, dialogo, "Añadir a la biblioteca", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
         String nombre = txtNombre.getText().trim(), formula = txtFormula.getText().trim();
@@ -476,8 +479,25 @@ public class VentanaEspectroCargado extends JInternalFrame {
                     "Añadir a la biblioteca", JOptionPane.WARNING_MESSAGE);
             return;
         }
+        double densidad = Double.NaN;
+        if (!txtDensidad.getText().isBlank()) {
+            try {
+                densidad = Double.parseDouble(txtDensidad.getText().trim().replace(',', '.'));
+            } catch (NumberFormatException e) {
+                densidad = -1;
+            }
+            if (!(densidad > 0)) {
+                JOptionPane.showMessageDialog(this, "La densidad debe ser un número positivo (g/cm³).",
+                        "Añadir a la biblioteca", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+        }
+        // La temperatura de la medida: la conocida o la que fijó la hipótesis
+        double temperatura = ultimo.temperaturaConocida()
+                ? Double.parseDouble(ultimo.info().getOrDefault("temperatura", "295;fija").split(";")[0])
+                : hip != null && hip.gradosLibertad() > 0 ? hip.temperatura() : Double.NaN;
         try {
-            String linea = VerificarEspectro.anadirHuella(nombre, nuevos, formula);
+            String linea = VerificarEspectro.anadirHuella(nombre, nuevos, formula, temperatura, densidad);
             JOptionPane.showMessageDialog(this, "Añadido a " + VerificarEspectro.archivoUsuario() + ":\n" + linea,
                     "Añadir a la biblioteca", JOptionPane.INFORMATION_MESSAGE);
             verificar();   // ahora debería coincidir

@@ -25,27 +25,51 @@ public final class VerificarEspectro {
     public static final String ISOTOPO = "Fe57";   // por ahora, solo Fe57
     private static final String HUELLAS = "HuellasMateriales.txt";
     private static final String HUELLAS_USUARIO = "HuellasUsuario.txt";
+    // Incertidumbre mínima de una huella nueva: la del ajuste no incluye la variación entre
+    // muestras (los mismos valores que SIGMA_HUELLA en analisis.py)
+    private static final double SIGMA_MIN_IS = 0.04, SIGMA_MIN_QS = 0.06, SIGMA_MIN_CAMPO = 0.6;
 
     /**
      * Un componente del ajuste, con su desviación típica (s...), tal como se mide: sin la escala
      * de velocidad k ni la referencia del IS δ, que dependen de la hipótesis (ver enEscala).
      * qs es el desdoblamiento del doblete o el 2ε del sextete; qs y campo son NaN si no aplican.
+     * distribucion: desviación típica gaussiana del QS (doblete_dist) o del campo (sextete_dist),
+     * NaN si el componente no tiene distribución.
      */
     public record Componente(String tipo, double isomerShift, double sIsomerShift, double qs, double sQs,
                              double campo, double sCampo, double anchura, double sAnchura,
-                             double fraccion, double sFraccion) {
-        /** Los valores reales con la escala k y la referencia δ: IS → k·IS + δ; QS, B y Γ → k·valor. */
+                             double fraccion, double sFraccion, double distribucion, double sDistribucion) {
+        /** Los valores reales con la escala k y la referencia δ: IS → k·IS + δ; QS, B, Γ y σ → k·valor. */
         public Componente enEscala(double k, double delta) {
             return new Componente(tipo, k * isomerShift + delta, k * sIsomerShift, k * qs, k * sQs,
-                    k * campo, k * sCampo, k * anchura, k * sAnchura, fraccion, sFraccion);
+                    k * campo, k * sCampo, k * anchura, k * sAnchura, fraccion, sFraccion,
+                    k * distribucion, k * sDistribucion);
         }
 
-        /** El sitio en el formato de las huellas: "singlete IS", "doblete IS QS" o "sextete IS 2ε B". */
+        /** Tipo sin la distribución: "sextete_dist" → "sextete". */
+        public String tipoBase() {
+            return tipo.replace("_dist", "");
+        }
+
+        /** Tipo para mostrar, con la distribución si la hay: "sextete (σB 2.0 T)". */
+        public String descripcion() {
+            if (Double.isNaN(distribucion)) return tipo;
+            return tipoBase().equals("sextete") ? String.format("sextete (σB %.1f T)", distribucion)
+                    : String.format("doblete (σQS %.2f)", distribucion);
+        }
+
+        /**
+         * El sitio en el formato de las huellas: "singlete IS", "doblete IS QS" o "sextete IS 2ε B",
+         * con la incertidumbre entre paréntesis (la del ajuste, nunca menor que la mínima). La
+         * distribución no se guarda: la huella es el valor medio.
+         */
         public String huella() {
-            return switch (tipo) {
-                case "singlete" -> String.format(Locale.ROOT, "singlete %.2f", isomerShift);
-                case "doblete" -> String.format(Locale.ROOT, "doblete %.2f %.2f", isomerShift, qs);
-                default -> String.format(Locale.ROOT, "sextete %.2f %.2f %.1f", isomerShift, qs, campo);
+            String is = conIncertidumbre(isomerShift, Math.max(sIsomerShift, SIGMA_MIN_IS), 2);
+            String q = conIncertidumbre(qs, Math.max(sQs, SIGMA_MIN_QS), 2);
+            return switch (tipoBase()) {
+                case "singlete" -> "singlete " + is;
+                case "doblete" -> "doblete " + is + " " + q;
+                default -> "sextete " + is + " " + q + " " + conIncertidumbre(campo, Math.max(sCampo, SIGMA_MIN_CAMPO), 1);
             };
         }
     }
@@ -124,17 +148,36 @@ public final class VerificarEspectro {
         return Configuracion.archivoTrabajo(HUELLAS_USUARIO);
     }
 
+    /** "0.25(1)": el valor con la incertidumbre en unidades del último decimal (al menos 1). */
+    static String conIncertidumbre(double valor, double sigma, int decimales) {
+        long digitos = Math.max(1, Math.round(sigma * Math.pow(10, decimales)));
+        return String.format(Locale.ROOT, "%." + decimales + "f(%d)", valor, digitos);
+    }
+
     /**
-     * Añade un material a la biblioteca del usuario con los sitios dados (ya en la escala real)
-     * y su fórmula química (vacía si no se conoce).
+     * Añade un material a la biblioteca del usuario con los sitios dados (ya en la escala real),
+     * su fórmula química y su densidad (g/cm³; las dos opcionales: vacía y NaN), y la temperatura
+     * de la medida (K, NaN si no se conoce). Con varios sitios guarda también la razón de sus áreas.
      */
-    public static String anadirHuella(String nombreMaterial, List<Componente> sitios, String formula) throws IOException {
+    public static String anadirHuella(String nombreMaterial, List<Componente> sitios, String formula,
+                                      double temperatura, double densidad) throws IOException {
         StringBuilder linea = new StringBuilder(nombreMaterial).append(" = - ; ").append(ISOTOPO).append(" ; ");
+        double total = sitios.stream().mapToDouble(Componente::fraccion).sum();
         for (int i = 0; i < sitios.size(); i++) {
             if (i > 0) linea.append(" | ");
             linea.append(sitios.get(i).huella());
+            if (sitios.size() > 1 && total > 0) {
+                linea.append(String.format(Locale.ROOT, " @%.2f", sitios.get(i).fraccion() / total));
+            }
         }
-        if (formula != null && !formula.isBlank()) linea.append(" ; ").append(formula.trim());
+        StringBuilder opciones = new StringBuilder();
+        if (!Double.isNaN(temperatura)) opciones.append(String.format(Locale.ROOT, "T=%.1f", temperatura));
+        if (!Double.isNaN(densidad)) {
+            opciones.append(opciones.length() > 0 ? " " : "").append(String.format(Locale.ROOT, "densidad=%.3f", densidad));
+        }
+        boolean conFormula = formula != null && !formula.isBlank();
+        if (conFormula || opciones.length() > 0) linea.append(" ; ").append(conFormula ? formula.trim() : "");
+        if (opciones.length() > 0) linea.append(" ; ").append(opciones);
         Path ruta = archivoUsuario();
         if (!Files.exists(ruta)) {
             Files.writeString(ruta, "# Huellas añadidas desde Interactive_Moss (mismo formato que HuellasMateriales.txt)\n",
@@ -215,10 +258,11 @@ public final class VerificarEspectro {
         return new Resultado(materiales, descartados, columnas.get("velocidad"), lista, info, avisos);
     }
 
-    // k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ
+    // k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;distribución;σ
     private static Componente componente(String[] c) {
         return new Componente(c[1], numero(c[2]), numero(c[3]), numero(c[4]), numero(c[5]), numero(c[6]), numero(c[7]),
-                numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11]));
+                numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11]),
+                c.length > 12 ? numero(c[12]) : Double.NaN, c.length > 13 ? numero(c[13]) : Double.NaN);
     }
 
     private static double numero(String s) {
