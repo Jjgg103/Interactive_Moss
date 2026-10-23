@@ -7,6 +7,8 @@ import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.beans.PropertyVetoException;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import javax.swing.JButton;
 import javax.swing.JDesktopPane;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JInternalFrame;
 import javax.swing.JMenu;
@@ -25,6 +28,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
 import javax.swing.event.MenuListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
 
 /**
  * Ventana principal: un escritorio con ventanas internas, como las de un sistema operativo.
@@ -39,6 +43,7 @@ public class Interactive_Moss {
     private final JDesktopPane escritorio = new JDesktopPane();
     private int contadorSimulaciones = 0;
     private int contadorSolapamientos = 0;
+    private File carpetaCarga;   // la del último espectro cargado: el selector vuelve a abrirse ahí
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new Interactive_Moss().mostrar());
@@ -55,6 +60,10 @@ public class Interactive_Moss {
         botonSolapar.setToolTipText("Abre una ventana de observación con el espectro de la aleación y el de cada fase");
         botonSolapar.addActionListener(e -> solapar());
 
+        JButton botonCargar = new JButton("Cargar espectro");
+        botonCargar.setToolTipText("Abre un espectro guardado en un archivo de texto (.txt) y lo grafica");
+        botonCargar.addActionListener(e -> cargarEspectro());
+
         JButton botonCascada = new JButton("Cascada");
         botonCascada.addActionListener(e -> cascada());
         JButton botonMosaico = new JButton("Mosaico");
@@ -64,6 +73,7 @@ public class Interactive_Moss {
         barra.setFloatable(false);
         barra.add(botonNueva);
         barra.add(botonSolapar);
+        barra.add(botonCargar);
         barra.addSeparator();
         barra.add(botonCascada);
         barra.add(botonMosaico);
@@ -103,12 +113,16 @@ public class Interactive_Moss {
         JMenuItem solapar = new JMenuItem("Solapar espectros");
         solapar.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_L, InputEvent.CTRL_DOWN_MASK));
         solapar.addActionListener(e -> solapar());
+        JMenuItem cargar = new JMenuItem("Cargar espectro...");
+        cargar.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK));
+        cargar.addActionListener(e -> cargarEspectro());
         JMenuItem cascada = new JMenuItem("Cascada");
         cascada.addActionListener(e -> cascada());
         JMenuItem mosaico = new JMenuItem("Mosaico");
         mosaico.addActionListener(e -> mosaico());
         menu.add(nueva);
         menu.add(solapar);
+        menu.add(cargar);
         menu.addSeparator();
         menu.add(cascada);
         menu.add(mosaico);
@@ -167,6 +181,25 @@ public class Interactive_Moss {
         VentanaSolapamiento s = new VentanaSolapamiento(++contadorSolapamientos, fases);
         int w = (int) (escritorio.getWidth() * 0.9), h = (int) (escritorio.getHeight() * 0.9);
         agregar(s, (escritorio.getWidth() - w) / 2, (escritorio.getHeight() - h) / 2, w, h);
+    }
+
+    // Un espectro de un archivo .txt, en su propia ventana (por ahora solo se grafica)
+    private void cargarEspectro() {
+        JFileChooser selector = new JFileChooser(carpetaCarga);
+        selector.setDialogTitle("Cargar espectro");
+        selector.setFileFilter(new FileNameExtensionFilter("Archivos de texto (*.txt)", "txt"));
+        if (selector.showOpenDialog(ventana) != JFileChooser.APPROVE_OPTION) return;
+        File archivo = selector.getSelectedFile();
+        carpetaCarga = archivo.getParentFile();
+        try {
+            VentanaEspectroCargado v = VentanaEspectroCargado.cargar(archivo);
+            int w = (int) (escritorio.getWidth() * 0.7), h = (int) (escritorio.getHeight() * 0.6);
+            agregar(v, (escritorio.getWidth() - w) / 2, (escritorio.getHeight() - h) / 2, w, h);
+        } catch (IOException | RuntimeException ex) {
+            JOptionPane.showMessageDialog(ventana,
+                "No se pudo cargar «" + archivo.getName() + "»:\n" + ex.getMessage(),
+                "Cargar espectro", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     // Ventanas de simulación abiertas, por número
