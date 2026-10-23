@@ -3,7 +3,8 @@
 # verificación de espectros (analisis.py): el factor de Lamb-Mössbauer y el desplazamiento
 # Doppler de segundo orden en el modelo de Debye (mismas fórmulas que nexus.theory), la
 # imanación de campo medio (Brillouin) y las razones de áreas de los picos. Son las mismas
-# fórmulas que FisicaMossbauer.java: un cambio aquí hay que repetirlo allí.
+# fórmulas que FisicaMossbauer.java: un cambio aquí hay que repetirlo allí (salvo
+# imanacion_kuzmin, que solo usa la verificación de espectros).
 #
 # No importa Nexus ni la interfaz gráfica: se carga rápido.
 import math
@@ -67,6 +68,21 @@ def imanacion_reducida(temperatura, temperatura_orden, spin):
         else:
             alto = m
     return 0.5 * (bajo + alto)
+
+
+def imanacion_kuzmin(temperatura, temperatura_orden, s, p):
+    """
+    M(T)/M(0) con la fórmula de Kuz'min (Phys. Rev. Lett. 94, 107204, 2005):
+    m = [1 - s·t^(3/2) - (1 - s)·t^p]^(1/3), t = T/T_orden. El término t^(3/2) es el de las
+    ondas de espín (ley de Bloch), que el campo medio no tiene: con él la imanación baja más
+    deprisa a baja temperatura. Para el hierro, s = 0.35 y p = 4 (Kuz'min); con ellos el campo
+    del α-Fe pasa de 33.1 T a 295 K a 33.75 T a 4.2 K (33.9 en el Mössbauer Mineral Handbook;
+    el campo medio da 33.27).
+    """
+    t = temperatura / temperatura_orden
+    if t >= 1:
+        return 0.0
+    return max(1 - s * t ** 1.5 - (1 - s) * t ** p, 0.0) ** (1 / 3)
 
 
 def razon_sextete(theta):

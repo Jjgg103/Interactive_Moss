@@ -33,7 +33,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from fisica import MASA_FE57, doppler_segundo_orden, imanacion_reducida, leer_spin
+from fisica import MASA_FE57, doppler_segundo_orden, imanacion_kuzmin, imanacion_reducida, leer_spin
 
 C_MM = 299792458e3              # velocidad de la luz en mm/s
 MAGNETON_NUCLEAR = 3.15245125844e-8   # eV/T
@@ -871,6 +871,8 @@ def leer_huellas(rutas, carpeta_datos=None):
         densidad=4.1   densidad (g/cm³): con la fórmula, permite refinar con Nexus un material
                        que no está en su biblioteca
         spin=5/2 orden=956   orden magnético (campo medio), para el campo a otra temperatura
+        kuzmin=0.35,4  la imanación con la fórmula de Kuz'min (parámetros s y p) en lugar del
+                       campo medio: describe mejor la bajada a baja temperatura (ondas de espín)
     Sin debye, spin u orden se usan los de DebyeMateriales.txt y MagnetismoMateriales.txt del
     material de Nexus. Sin fórmula, el material no se puede descartar por elementos.
     """
@@ -911,8 +913,9 @@ def leer_huellas(rutas, carpeta_datos=None):
                 orden = (leer_spin(opciones.get("spin", "1")), float(opciones["orden"]))
             elif nexus in magnetismo and magnetismo[nexus][0] > 0:
                 orden = magnetismo[nexus]
+            kuzmin = tuple(float(x) for x in opciones["kuzmin"].split(",")) if "kuzmin" in opciones else None
             materiales.append({
-                "nombre": nombre, "nexus": nexus, "isotopo": campos[1], "sitios": sitios,
+                "nombre": nombre, "nexus": nexus, "isotopo": campos[1], "sitios": sitios, "kuzmin": kuzmin,
                 "elementos": elementos_de(formula) if formula else None,
                 "t_ref": float(opciones.get("T", TEMPERATURA_AMBIENTE)), "validez": validez,
                 "debye": float(opciones["debye"]) if "debye" in opciones else debye.get(nexus, DEBYE_DEFECTO),
@@ -929,7 +932,9 @@ def _sod(temperatura, debye):
 
 
 @lru_cache(maxsize=4096)
-def _iman(temperatura, temperatura_orden, spin):
+def _iman(temperatura, temperatura_orden, spin, kuzmin=None):
+    if kuzmin is not None:
+        return imanacion_kuzmin(temperatura, temperatura_orden, *kuzmin)
     return imanacion_reducida(temperatura, temperatura_orden, spin)
 
 
@@ -938,7 +943,8 @@ def sitios_a_temperatura(m, temperatura):
     Los sitios del material m a la temperatura dada, o None si la huella no vale a esa
     temperatura (fuera de su validez, o por encima de la temperatura de orden: el sextete deja
     de serlo). El IS cambia con el Doppler de segundo orden (Debye) y el campo hiperfino con la
-    imanación de campo medio (Brillouin); el QS se toma constante.
+    imanación de campo medio (Brillouin) o, si la huella lo pide, con la fórmula de Kuz'min; el
+    QS se toma constante.
     """
     a, b = m["validez"]
     if not a <= temperatura <= b:
@@ -947,8 +953,8 @@ def sitios_a_temperatura(m, temperatura):
     factor = 1.0
     if m["orden"] is not None and any(s["tipo"] == "sextete" for s in m["sitios"]):
         spin, t_orden = m["orden"]
-        ref = _iman(m["t_ref"], t_orden, spin)
-        ahora = _iman(round(temperatura, 3), t_orden, spin)
+        ref = _iman(m["t_ref"], t_orden, spin, m.get("kuzmin"))
+        ahora = _iman(round(temperatura, 3), t_orden, spin, m.get("kuzmin"))
         if ahora <= 0 or ref <= 0:
             return None
         factor = ahora / ref

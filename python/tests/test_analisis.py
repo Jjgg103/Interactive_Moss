@@ -141,7 +141,7 @@ def test_formula_descarta_materiales(tmp_path):
     archivo = guardar(tmp_path / "h.txt", v, cuentas(v, [HEMATITA]))
     con_oxigeno = analizar(archivo, a.Opciones(elementos=a.elementos_de("Fe2O3")))
     assert materiales(con_oxigeno) == {"hematita"}
-    assert con_oxigeno.descartados == 2      # permalloy y acero tienen Ni o Cr
+    assert con_oxigeno.descartados == 3      # permalloy y acero tienen Ni o Cr; la goethita, H
     sin_oxigeno = analizar(archivo, a.Opciones(elementos=a.elementos_de("Fe, Cr, Ni")))
     assert sin_oxigeno.veredicto == "no"     # la hematita y la magnetita quedan descartadas
 
@@ -189,6 +189,30 @@ def test_huellas_a_otra_temperatura():
     assert a600[0]["p"]["is"] < 0.27 - 0.1
     assert a.sitios_a_temperatura(magnetita, 900.0) is None       # por encima de la temperatura de Curie
     assert a.sitios_a_temperatura(huella("hematita"), 80.0) is None   # por debajo de la de Morin
+
+
+def test_kuzmin_alfa_fe_a_baja_temperatura():
+    # Mössbauer Mineral Handbook: α-Fe 33.9 T e IS +0.11 a 4.2 K; el campo medio daba 33.27 T
+    sitio = a.sitios_a_temperatura(huella("alfa-Fe"), 4.2)[0]["p"]
+    assert sitio["campo"] == pytest.approx(33.9, abs=0.3)
+    assert sitio["is"] == pytest.approx(0.11, abs=0.02)
+
+
+def test_goethita_de_4K_a_temperatura_ambiente():
+    # Manual: mediana a temperatura ambiente 36 T (con mucha dispersión) e IS 0.38
+    sitio = a.sitios_a_temperatura(huella("goethita"), 295.0)[0]["p"]
+    assert 33 < sitio["campo"] < 38
+    assert sitio["is"] == pytest.approx(0.38, abs=0.04)
+    assert a.sitios_a_temperatura(huella("goethita"), 420.0) is None   # por encima de T_Néel
+
+
+def test_refinamiento_de_un_material_que_no_esta_en_nexus(tmp_path):
+    # La maghemita no está en la biblioteca de Nexus: se construye con la fórmula y la densidad
+    nx = pytest.importorskip("nexus")
+    import refinar
+    m = refinar.material_nexus(huella("maghemita"), 295.0)
+    assert m[1] is True                                   # composición real, no la genérica
+    assert m[0].density.value == pytest.approx(4.87)
 
 
 def test_temperatura_conocida_y_libre(tmp_path):
