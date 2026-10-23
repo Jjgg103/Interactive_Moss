@@ -7,6 +7,7 @@
 #   espectro     Calcula un espectro con los parámetros dados y lo guarda en un .txt
 #   interactivo  Abre la ventana interactiva (sliders + ajuste)
 #   solapar      Calcula el espectro de una muestra con varias fases (aleación) y el de cada fase
+#   verificar    Descompone un espectro experimental y lo compara con las huellas de los materiales
 #   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt
 #                y DebyeMateriales.txt con lo que ofrece Nexus
 #
@@ -188,6 +189,11 @@ def comando_solapar(args):
     print(f"Solapamiento guardado en {os.path.abspath(args.salida)}")
 
 
+def comando_verificar(args):
+    import analisis
+    analisis.comando_verificar(args)
+
+
 def comando_interactivo(args):
     import InteractiveSpectrum
     InteractiveSpectrum.iniciar(args)
@@ -324,6 +330,15 @@ def main():
     p.add_argument("--entrada", required=True, help="JSON con las fases (lo escribe la interfaz Java)")
     p.add_argument("--salida", default="Solapamiento.txt")
     p.set_defaults(func=comando_solapar)
+
+    p = sub.add_parser("verificar", help="Verificar si un espectro experimental coincide con materiales conocidos")
+    p.add_argument("--archivo", required=True, help="Espectro: velocidad e intensidad, o cuentas por canal")
+    p.add_argument("--calibracion", help="Calibración de Recoil (.cal) para un espectro por canal")
+    p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")
+    p.add_argument("--isotopo", default="Fe57")
+    p.add_argument("--salida-datos", default="Verificacion.txt")
+    p.add_argument("--salida-informe", default="Verificacion_informe.txt")
+    p.set_defaults(func=comando_verificar)
 
     p = sub.add_parser("listar", help="Generar los archivos de datos que lee la interfaz Java")
     p.add_argument("--carpeta", default=".")

@@ -50,6 +50,7 @@ cp -r "$(dirname "$NEXUS_ORIGEN")"/nexus-*.dist-info "$SITE/"   # metadatos (ver
     --name moss_engine \
     --paths python \
     --hidden-import InteractiveSpectrum \
+    --hidden-import analisis \
     --hidden-import PIL._tkinter_finder \
     --collect-all nexus \
     --exclude-module PyQt5 --exclude-module PyQt6 \
@@ -61,7 +62,8 @@ cp -r "$(dirname "$NEXUS_ORIGEN")"/nexus-*.dist-info "$SITE/"   # metadatos (ver
     python/moss_engine.py
 cp -r "$BUILD/pyinstaller/dist/moss_engine" "$ENTRADA/motor"
 cp python/Materiales.txt python/Isotopos.txt python/MaterialIsotopo.txt \
-   python/DatosIsotopos.txt python/DebyeMateriales.txt python/MagnetismoMateriales.txt "$ENTRADA/python/"
+   python/DatosIsotopos.txt python/DebyeMateriales.txt python/MagnetismoMateriales.txt \
+   python/HuellasMateriales.txt "$ENTRADA/python/"
 
 echo "==> [2/3] Interfaz Java"
 javac --release 25 -encoding UTF-8 -d "$BUILD/clases" $(find src/main/java -name '*.java')
