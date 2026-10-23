@@ -14,18 +14,26 @@ import time
 import numpy as np
 
 import analisis
-from fisica import MASA_FE57, angulo_doblete, angulo_sextete, lamb_moessbauer
+from fisica import angulo_doblete, angulo_sextete, lamb_moessbauer
 
-ABUNDANCIA_FE57 = 0.02119
-ENERGIA_FE57 = 14412.497     # eV
-GAMMA0 = 0.097               # mm/s: semianchura natural ×2 del ⁵⁷Fe (anchura natural de la línea)
 PUNTOS_DISTRIBUCION = 31
 # Asimetría por debajo de la cual el componente se trata como polvo isótropo
 TOLERANCIA_TEXTURA = 0.05
 ESPESOR_INICIAL = 1000.0     # nm, antes de escalar a la profundidad de los datos
-# Material de la capa con los componentes sin identificar: un óxido de hierro genérico (la
-# composición solo afecta a la absorción electrónica y al número de átomos por espesor)
-MATERIAL_GENERICO = "Fe2O3"
+# Material de la capa con los componentes sin identificar: un óxido genérico del isótopo (la
+# composición solo afecta a la absorción electrónica y al número de átomos por espesor). Sin
+# entrada, el elemento puro de la biblioteca de Nexus.
+MATERIAL_GENERICO = {"Fe57": "Fe2O3", "Sn119": "SnO2"}
+
+
+def isotopo_nexus():
+    import nexus as nx
+    return getattr(nx.lib.moessbauer, analisis.ISO.nombre)
+
+
+def material_generico():
+    nombre = analisis.ISO.nombre
+    return MATERIAL_GENERICO.get(nombre, re.sub(r"\d.*", "", nombre))
 
 
 def composicion(formula):
@@ -44,11 +52,15 @@ def material_nexus(mat, temperatura):
 
     if mat is not None and hasattr(nx.lib.material, mat["nexus"]):
         return nx.Material.Template(getattr(nx.lib.material, mat["nexus"])), True
+    iso = isotopo_nexus()
     if mat is not None and mat.get("formula") and mat.get("densidad"):
-        f = lamb_moessbauer(temperatura, mat["debye"], ENERGIA_FE57, MASA_FE57)
+        f = lamb_moessbauer(temperatura, mat["debye"], iso.energy, iso.mass)
         return nx.Material(composition=composicion(mat["formula"]), density=mat["densidad"],
-                           isotope=nx.lib.moessbauer.Fe57, abundance=ABUNDANCIA_FE57, lamb_moessbauer=f), True
-    return nx.Material.Template(getattr(nx.lib.material, MATERIAL_GENERICO)), False
+                           isotope=iso, abundance=iso.natural_abundance, lamb_moessbauer=f), True
+    generico = material_generico()
+    if not hasattr(nx.lib.material, generico):
+        raise SystemExit(f"refinar: Nexus no tiene un material de {analisis.ISO.nombre} para los componentes sin identificar")
+    return nx.Material.Template(getattr(nx.lib.material, generico)), False
 
 
 def orientacion(tipo, c):
@@ -82,7 +94,7 @@ def sitio_nexus(tipo, c, peso, ident):
     h = nx.Hyperfine(id=ident, weight=peso, isomer=float(c["is"]),
                      quadrupole=signo * float(c.get("qs", 0.0)) if b != "singlete" else 0.0,
                      magnetic_field=float(c.get("campo", 0.0)) if b == "sextete" else 0.0,
-                     broadening=max(float(c["anchura"]) / GAMMA0 - 1.0, 1.0), **angulos)
+                     broadening=max(float(c["anchura"]) / analisis.ISO.anchura_natural - 1.0, 1.0), **angulos)
     # Límites alrededor del punto de partida: el ajuste refina, no busca otra solución
     h.isomer.fit = True
     h.isomer.id = ident + " IS"
@@ -142,7 +154,7 @@ def calcular(capas, velocidad):
     import nexus as nx
 
     exp = nx.Experiment(beam=nx.Beam(polarization=0), objects=[nx.Sample(layers=capas)],
-                        isotope=nx.lib.moessbauer.Fe57)
+                        isotope=isotopo_nexus())
     return np.real(np.array(nx.MoessbauerSpectrum(experiment=exp, velocity=velocidad).Calculate())).flatten()
 
 
@@ -194,7 +206,7 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
 
     espectro = nx.MoessbauerSpectrum(experiment=nx.Experiment(beam=nx.Beam(polarization=0),
                                                               objects=[nx.Sample(layers=capas)],
-                                                              isotope=nx.lib.moessbauer.Fe57),
+                                                              isotope=isotopo_nexus()),
                                      velocity=velocidad, intensity_data=y)
     ajuste = nx.Fit(measurements=[espectro])
     ajuste.options.file_output = False
@@ -211,7 +223,7 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
     chi2 = float(np.sum(((y - curva) / sigma) ** 2))
     fondo = float(np.max(curva))
 
-    # Fracción del hierro en cada fase: núcleos de ⁵⁷Fe por área / abundancia
+    # Fracción del elemento (Fe, Sn...) en cada fase: núcleos resonantes por área / abundancia
     hierro = np.array([f["material"].isotope_number_density / max(f["material"].abundance.value, 1e-9)
                        * f["capa"].thickness.value for f in fases])
     sigma_hierro = np.array([h * errores.get(f"fase{j + 1} espesor", 0.0) / max(f["capa"].thickness.value, 1e-9)
@@ -236,21 +248,16 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
 
 
 def comando_refinar(args):
-    import os
 
     inicio = time.perf_counter()
-    opc = analisis.opciones_desde_args(args)
-    calibracion = analisis.calibracion_desde_args(args)
-    if calibracion and calibracion[0] in ("alfa_fe", "recoil"):
-        opc.referencia_is = 0.0
-        opc.escala = (1.0, 1.0)
+    opc, calibracion, carpeta = analisis.configurar(args)
     v, y, sigma, _ = analisis.preparar(args.archivo, calibracion)
     mejor, alternativas = analisis.descomponer(v, y, sigma, opc)
     modelos = [mejor] + alternativas
     if not 1 <= args.modelo <= len(modelos):
         raise SystemExit(f"refinar: no hay descomposición {args.modelo}")
     m = modelos[args.modelo - 1]
-    materiales = analisis.leer_huellas(args.huellas, args.carpeta_datos or os.path.dirname(os.path.abspath(args.huellas[0])))
+    materiales = analisis.leer_huellas(args.huellas, carpeta)
     analisis.incertidumbres(v, y, sigma, m, opc)
     usados = analisis.verificar(m, materiales, opc, args.isotopo)
     hip = None

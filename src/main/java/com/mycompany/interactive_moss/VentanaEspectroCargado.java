@@ -60,10 +60,11 @@ public class VentanaEspectroCargado extends JInternalFrame {
     private final int numero = contador.incrementAndGet();
     private final PanelDatosExperimentales datos;
 
-    private final JButton botonVerificar = new JButton("Verificar (" + VerificarEspectro.ISOTOPO + ")");
+    private final JButton botonVerificar = new JButton("Verificar (Fe57)");
     private final JButton botonAnadir = new JButton("Añadir a la biblioteca...");
     private final JButton botonRefinar = new JButton("Refinar con Nexus");
     private List<String> argumentosUltimos = List.of();   // datos experimentales de la última verificación
+    private String isotopoVerificado = "Fe57";
     private final JComboBox<String> comboModelo = new JComboBox<>();
     private final JLabel lblModelo = new JLabel("Descomposición:");
     private final JLabel lblEstado = new JLabel(" ");
@@ -89,6 +90,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         super("Espectro cargado: " + archivo.getName(), true, true, true, true);
         this.archivo = archivo;
         this.datos = new PanelDatosExperimentales(archivo, porCanal);
+        datos.alCambiarIsotopo(() -> botonVerificar.setText("Verificar (" + datos.getIsotopo() + ")"));
         setToolTipText(archivo.getAbsolutePath());
 
         SpectrumPanel panel = new SpectrumPanel(x, y);
@@ -230,6 +232,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         botonAnadir.setEnabled(false);
         botonRefinar.setEnabled(false);
         argumentosUltimos = argumentos;
+        isotopoVerificado = datos.getIsotopo();
         lblEstado.setText("Verificando...");
         new SwingWorker<VerificarEspectro.Resultado, Void>() {
             @Override
@@ -365,7 +368,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
             default -> {
                 lblVeredicto.setForeground(ROJO);
                 lblVeredicto.setText("✘ No coincide con ninguno de los " + ultimo.numMateriales() + " materiales de "
-                        + VerificarEspectro.ISOTOPO + " de la biblioteca"
+                        + isotopoVerificado + " de la biblioteca"
                         + (ultimo.descartados() > 0 ? " (" + ultimo.descartados() + " descartados por la fórmula)" : ""));
             }
         }
@@ -424,8 +427,10 @@ public class VentanaEspectroCargado extends JInternalFrame {
 
         double k = hip != null ? hip.escala() : 1.0;
         double vmax = k * Math.min(-v[0], v[v.length - 1]);
-        // Campo a partir del cual las líneas 1 y 6 del sextete (±5.3123 mm/s a 33 T) quedan fuera
-        double campoVisible = vmax * 33.0 / 5.3123;
+        // Campo a partir del cual las líneas exteriores del sextete quedan fuera del intervalo
+        // (velocidad por tesla de esas líneas: 5.3123/33 mm/s en ⁵⁷Fe)
+        double exterior = Double.parseDouble(info.getOrDefault("linea_exterior", String.valueOf(5.3123 / 33)));
+        double campoVisible = vmax / exterior;
         if (campoVisible < 55 && (ultimo.escalaConocida() || hip != null)) {
             lineas.add(String.format("Sextetes con B &gt; %.0f T: líneas exteriores fuera del intervalo (IS y 2ε menos precisos).",
                     campoVisible));
@@ -559,7 +564,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 ? Double.parseDouble(ultimo.info().getOrDefault("temperatura", "295;fija").split(";")[0])
                 : hip != null && hip.gradosLibertad() > 0 ? hip.temperatura() : Double.NaN;
         try {
-            String linea = VerificarEspectro.anadirHuella(nombre, nuevos, formula, temperatura, densidad);
+            String linea = VerificarEspectro.anadirHuella(nombre, isotopoVerificado, nuevos, formula, temperatura, densidad);
             JOptionPane.showMessageDialog(this, "Añadido a " + VerificarEspectro.archivoUsuario() + ":\n" + linea,
                     "Añadir a la biblioteca", JOptionPane.INFORMATION_MESSAGE);
             verificar();   // ahora debería coincidir

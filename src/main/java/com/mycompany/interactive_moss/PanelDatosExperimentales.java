@@ -63,8 +63,17 @@ public class PanelDatosExperimentales extends JPanel {
             + "Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu")
             .split(" "));
 
+    // Referencias habituales de otros isótopos: el IS se da respecto a su patrón
+    private static final Referencia[] REFERENCIAS_OTRAS = {
+        new Referencia("Patrón del isótopo (CaSnO3 en ¹¹⁹Sn)", 0.0),
+        new Referencia("Otra (valor)", Double.NaN),
+    };
+
     private final File carpeta;
     private final boolean porCanal;
+    private final JComboBox<String> comboIsotopo = new JComboBox<>(
+            com.mycompany.interactive_moss.Python_Scripts.VerificarEspectro.isotoposAnalizables().toArray(new String[0]));
+    private final List<Runnable> alCambiarIsotopo = new ArrayList<>();
 
     private final JRadioButton calAlfaFe = new JRadioButton("Espectro de α-Fe", true);
     private final JRadioButton calRecoil = new JRadioButton("Calibración de Recoil (.cal)");
@@ -83,6 +92,7 @@ public class PanelDatosExperimentales extends JPanel {
     private final JTextField txtReferencia = campo("0.0");
     private final JCheckBox libreReferencia = new JCheckBox("libre");
     private final JLabel lblReferenciaCal = new JLabel("α-Fe (lo fija la calibración)");
+    private final JLabel lblReferenciaNota = new JLabel();
 
     private final JTextField txtAnchura = campo("0.20");
     private final JCheckBox libreAnchura = new JCheckBox("libre", true);
@@ -108,6 +118,12 @@ public class PanelDatosExperimentales extends JPanel {
 
         titulo(g, "Datos experimentales");
         nota(g, "Lo que no se conozca, márquelo como «libre»: se ajusta con los datos.");
+
+        // ---- Isótopo
+        titulo(g, "Isótopo resonante");
+        fila(g, sangria(comboIsotopo));
+        nota(g, "Isótopos con transición 1/2 → 3/2 (⁵⁷Fe, ¹¹⁹Sn...). Solo se comparan las huellas del isótopo.");
+        comboIsotopo.addActionListener(e -> cambiarIsotopo());
 
         // ---- Calibración de velocidad
         titulo(g, "Calibración de velocidad");
@@ -151,6 +167,7 @@ public class PanelDatosExperimentales extends JPanel {
         // ---- Referencia del IS
         titulo(g, "Referencia del IS");
         fila(g, lblReferenciaCal);
+        fila(g, lblReferenciaNota);
         fila(g, comboReferencia);
         fila(g, sangria(txtReferencia, new JLabel("mm/s"), libreReferencia));
         libreReferencia.setToolTipText("Busca el desplazamiento común de todos los IS que mejor encaja con la biblioteca");
@@ -199,15 +216,16 @@ public class PanelDatosExperimentales extends JPanel {
     public List<String> argumentos() {
         List<String> a = new ArrayList<>();
         boolean referenciaPorCalibracion = false;
+        a.addAll(List.of("--isotopo", getIsotopo()));
         if (porCanal) {
             if (calAlfaFe.isSelected()) {
                 if (archivoAlfaFe == null && !elegirAlfaFe()) throw new IllegalArgumentException("Elija el espectro de α-Fe.");
                 a.addAll(List.of("--calibracion-alfa-fe", archivoAlfaFe.getAbsolutePath()));
-                referenciaPorCalibracion = true;
+                referenciaPorCalibracion = esHierro();
             } else if (calRecoil.isSelected()) {
                 if (archivoRecoil == null && !elegirRecoil()) throw new IllegalArgumentException("Elija el archivo .cal.");
                 a.addAll(List.of("--calibracion", archivoRecoil.getAbsolutePath()));
-                referenciaPorCalibracion = true;
+                referenciaPorCalibracion = esHierro();
             } else {
                 Precision p = (Precision) comboEscala.getSelectedItem();
                 boolean desconocida = p != null && Double.isNaN(p.margen());
@@ -256,6 +274,35 @@ public class PanelDatosExperimentales extends JPanel {
         return a;
     }
 
+    /** Isótopo resonante elegido (Fe57, Sn119...). */
+    public String getIsotopo() {
+        return (String) comboIsotopo.getSelectedItem();
+    }
+
+    /** Para actualizar lo que depende del isótopo (el texto del botón «Verificar»). */
+    public void alCambiarIsotopo(Runnable r) {
+        alCambiarIsotopo.add(r);
+    }
+
+    private boolean esHierro() {
+        return "Fe57".equals(getIsotopo());
+    }
+
+    // Con otro isótopo, la calibración de α-Fe fija la escala pero no la referencia del IS (va
+    // respecto al patrón de ese isótopo); las referencias y la anchura por defecto cambian
+    private void cambiarIsotopo() {
+        Referencia[] refs = esHierro() ? REFERENCIAS : REFERENCIAS_OTRAS;
+        comboReferencia.setModel(new javax.swing.DefaultComboBoxModel<>(refs));
+        txtReferencia.setText("0.000");
+        lblReferenciaNota.setText(esHierro() ? "" : "<html><small>IS respecto al patrón del isótopo. Con calibración de "
+                + "α-Fe, el cero es el del α-Fe medido con la fuente de ⁵⁷Co: indique el desplazamiento o déjelo libre."
+                + "</small></html>");
+        if ("Sn119".equals(getIsotopo())) txtAnchura.setText("0.65");
+        else if (esHierro()) txtAnchura.setText("0.20");
+        actualizar();
+        alCambiarIsotopo.forEach(Runnable::run);
+    }
+
     /** Fórmula química o elementos de la muestra que escribió el usuario (vacía si ninguna). */
     public String getFormula() {
         return txtFormula.getText().trim();
@@ -293,7 +340,8 @@ public class PanelDatosExperimentales extends JPanel {
     }
 
     private void actualizar() {
-        boolean porCalibracion = porCanal && (calAlfaFe.isSelected() || calRecoil.isSelected());
+        boolean porCalibracion = esHierro() && porCanal && (calAlfaFe.isSelected() || calRecoil.isSelected());
+        lblReferenciaNota.setVisible(!esHierro());
         lblReferenciaCal.setVisible(porCalibracion);
         comboReferencia.setVisible(!porCalibracion);
         txtReferencia.getParent().setVisible(!porCalibracion);

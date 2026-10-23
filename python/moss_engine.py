@@ -9,8 +9,8 @@
 #   solapar      Calcula el espectro de una muestra con varias fases (aleación) y el de cada fase
 #   verificar    Descompone un espectro experimental y lo compara con las huellas de los materiales
 #   refinar      Ajusta con Nexus un candidato de la verificación (fracción de cada fase)
-#   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt
-#                y DebyeMateriales.txt con lo que ofrece Nexus
+#   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt,
+#                NuclearIsotopos.txt y DebyeMateriales.txt con lo que ofrece Nexus
 #
 # Los archivos que se generan (espectro, log, fit_id_*.txt de Nexus) se escriben
 # en el directorio de trabajo, que Java fija en una carpeta del usuario.
@@ -248,6 +248,22 @@ def comando_listar(args):
                 if None not in spins:
                     linea += f";{spins[0]!r};{spins[1]!r}"
                 f.write(linea + "\n")
+
+    # Datos nucleares para la verificación de espectros (analisis.py no carga Nexus): una línea
+    # "isótopo=g_fundamental;g_excitado;anchura_natural;abundancia", con la anchura natural de
+    # la línea en velocidad (mm/s: c·Γ/E) y la abundancia natural (0 a 1)
+    with open(os.path.join(args.carpeta, "NuclearIsotopos.txt"), "w", encoding="utf-8") as f:
+        for nombre in dir(nx.lib.moessbauer):
+            isotopo = getattr(nx.lib.moessbauer, nombre)
+            if getattr(isotopo, "isotope", "none") == "none":
+                continue
+            try:
+                g_g, g_e = isotopo.gfactor_ground.value, isotopo.gfactor_excited.value
+                anchura = 299792458e3 * isotopo.gamma / isotopo.energy
+                abundancia = isotopo.natural_abundance
+            except AttributeError:
+                continue   # versión de Nexus sin estos datos
+            f.write(f"{nombre}={g_g!r};{g_e!r};{anchura!r};{abundancia!r}\n")
 
     # Temperatura de Debye de cada material: la que, en el modelo de Debye a 300 K, da el factor
     # de Lamb-Mössbauer que trae Nexus (que es el de temperatura ambiente). Así los dos modos

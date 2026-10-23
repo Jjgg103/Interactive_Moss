@@ -1,5 +1,7 @@
 # analisis.py
-# Verificación de un espectro experimental de Fe57 (subcomando "verificar" de moss_engine).
+# Verificación de un espectro experimental (subcomando "verificar" de moss_engine), de ⁵⁷Fe o de
+# otro isótopo con transición 1/2 → 3/2 (¹¹⁹Sn, ¹²⁵Te, ¹⁶⁹Tm...): el sextete tiene la misma
+# estructura y solo cambian las posiciones de sus líneas, que dan los factores g.
 #
 # En lugar de recorrer materiales y parámetros con Nexus (muy costoso), el espectro se
 # descompone en componentes (singletes, dobletes y sextetes) con un ajuste analítico de
@@ -33,6 +35,9 @@ import numpy as np
 
 from fisica import MASA_FE57, doppler_segundo_orden, imanacion_reducida, leer_spin
 
+C_MM = 299792458e3              # velocidad de la luz en mm/s
+MAGNETON_NUCLEAR = 3.15245125844e-8   # eV/T
+
 # Posiciones de las líneas del α-Fe a temperatura ambiente (33.0 T, mm/s): las del sextete
 # escalan con el campo. Son las que usa la calibración, así que el IS sale respecto al α-Fe.
 CAMPO_ALFA_FE = 33.0
@@ -44,7 +49,8 @@ SIGNO_CUADRUPOLO = np.array([1, -1, -1, -1, -1, 1])
 # diferencias de temperatura o de calibración), que se suma en cuadratura a la del ajuste.
 # Se acepta la coincidencia si la probabilidad (prueba χ²) es al menos PROBABILIDAD_MINIMA.
 SIGMA_HUELLA = {"is": 0.04, "qs": 0.06, "campo": 0.6}   # mm/s, mm/s, T
-SIGMA_QS_SINGLETE = 0.10     # un singlete puede ser un doblete sin resolver
+# Un singlete puede ser un doblete sin resolver: su QS se toma 0 ± la anchura natural de la línea
+# del isótopo (0.097 mm/s en ⁵⁷Fe; 0.33 en ¹¹⁹Sn), ver sigma_qs_singlete()
 SIGMA_AREA = 0.10            # parte del área de cada sitio de un material: varía entre muestras reales
 PROBABILIDAD_MINIMA = 0.05
 AREA_MINIMA = 0.03   # componentes con menos área relativa no cuentan en el veredicto
@@ -54,6 +60,7 @@ MEJORA_BIC = 10.0    # un componente nuevo se acepta solo si baja el BIC al meno
 FINALISTAS = 3       # puntos de partida que pasan del ajuste rápido (solo el componente nuevo) al completo
 HAZ = 3              # modelos que se siguen ampliando en cada paso (búsqueda en haz)
 MAX_ALTERNATIVAS = 2
+PRESELECCION = 12    # puntos de partida que se ajustan (de los que más prometen sin ajustar)
 
 # Parámetros de cada tipo de componente (además de la línea base común)
 PARAMETROS = {
@@ -65,7 +72,8 @@ PARAMETROS = {
     "doblete_dist": ["is", "qs", "sigma_qs", "anchura", "profundidad", "razon"],
     "sextete_dist": ["is", "qs", "campo", "sigma_campo", "anchura", "profundidad", "razon23"],
 }
-# Intervalos físicos del Fe57: un ajuste fuera de ellos estaría imitando otra cosa (ruido, línea base)
+# Intervalos físicos del ⁵⁷Fe: un ajuste fuera de ellos estaría imitando otra cosa (ruido, línea
+# base). Los de otros isótopos se derivan de estos (ver Isotopo)
 LIMITES = {
     "is": (-0.5, 1.6), "qs": (-4.0, 4.0), "campo": (5.0, 60.0), "anchura": (0.15, 3.0),
     "profundidad": (0.0, 1.0), "razon23": (0.0, 4.0), "razon": (0.25, 4.0),
@@ -74,6 +82,98 @@ LIMITES = {
 # Un sextete muy ancho imita una línea base curva o una absorción ancha sin estructura: se limita
 LIMITES_TIPO = {"sextete": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)},
                 "sextete_dist": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)}}
+# IS y QS posibles de otros isótopos (respecto a su patrón habitual); sin entrada, unos amplios
+INTERVALOS_ISOTOPO = {
+    "Sn119": {"is": (-0.5, 4.8), "qs": (-5.0, 5.0)},   # respecto a CaSnO3 / BaSnO3
+}
+INTERVALOS_DEFECTO = {"is": (-5.0, 5.0), "qs": (-8.0, 8.0)}
+
+
+@dataclass
+class Isotopo:
+    """
+    Lo que el análisis necesita de un isótopo con transición 1/2 → 3/2: las seis líneas del
+    sextete (velocidad por tesla, ordenadas), su intensidad en polvo (3, x, 1 según la clase:
+    |m_e| = 3/2, Δm = 0, el resto), el signo del desplazamiento cuadrupolar de cada una (+ si
+    |m_e| = 3/2), la anchura natural de la línea (mm/s), la masa (u) y los límites físicos.
+    """
+    nombre: str
+    coef: np.ndarray
+    clase: np.ndarray           # 0: |m_e| = 3/2 (intensidad 3), 1: Δm = 0 (x), 2: resto (1)
+    signo_q: np.ndarray
+    anchura_natural: float
+    masa: float
+    limites: dict
+    limites_tipo: dict
+
+    @property
+    def anchura_inicial(self):
+        return 3.0 * self.anchura_natural    # la de una línea típica (fuente y absorbente, algo ensanchada)
+
+
+def isotopo_fe57():
+    """⁵⁷Fe con las posiciones del α-Fe (las de la calibración) en lugar de las de los factores g:
+    así el campo del α-Fe sale exactamente 33.0 T."""
+    return Isotopo("Fe57", LINEAS_ALFA_FE / CAMPO_ALFA_FE, np.array([0, 1, 2, 2, 1, 0]), SIGNO_CUADRUPOLO,
+                   0.0970, MASA_FE57, LIMITES, LIMITES_TIPO)
+
+
+def isotopo_desde_datos(nombre, g_fundamental, g_excitado, energia, anchura_natural, masa):
+    """Isótopo 1/2 → 3/2 a partir de sus factores g (las seis transiciones magnéticas dipolares,
+    Δm = 0, ±1). Los límites de anchura escalan con la anchura natural (los del ⁵⁷Fe, en múltiplos
+    de 2Γ); los de IS y QS, los de INTERVALOS_ISOTOPO."""
+    transiciones = [(mg, me) for mg in (-0.5, 0.5) for me in (-1.5, -0.5, 0.5, 1.5) if abs(me - mg) <= 1]
+    coef = np.array([C_MM * MAGNETON_NUCLEAR * (g_fundamental * mg - g_excitado * me) / energia
+                     for mg, me in transiciones])
+    clase = np.array([0 if abs(me) == 1.5 else 1 if me == mg else 2 for mg, me in transiciones])
+    signo = np.array([1 if abs(me) == 1.5 else -1 for _, me in transiciones])
+    orden = np.argsort(coef)
+    factor = 2 * anchura_natural / (2 * 0.0970)         # anchuras relativas a las del ⁵⁷Fe
+    intervalos = INTERVALOS_ISOTOPO.get(nombre, INTERVALOS_DEFECTO)
+    limites = dict(LIMITES, **intervalos, anchura=(0.15 * factor, 3.0 * factor), campo=(1.0, 60.0))
+    limites_tipo = {t: {"anchura": (0.15 * factor, 1.0 * factor), "qs": (-1.0, 1.0)} for t in LIMITES_TIPO}
+    return Isotopo(nombre, coef[orden], clase[orden], signo[orden], anchura_natural, masa, limites, limites_tipo)
+
+
+def cargar_isotopo(nombre, carpeta):
+    """El isótopo con los datos de DatosIsotopos.txt y NuclearIsotopos.txt (los escribe
+    "moss_engine listar"). ValueError si no es 1/2 → 3/2 o faltan datos."""
+    if nombre == "Fe57":
+        return isotopo_fe57()
+
+    def leer(archivo):
+        with open(os.path.join(carpeta, archivo), encoding="utf-8") as f:
+            for linea in f:
+                if linea.startswith(nombre + "="):
+                    return [float(x) for x in linea.split("=", 1)[1].split(";")]
+        return None
+
+    datos, nuclear = leer("DatosIsotopos.txt"), leer("NuclearIsotopos.txt")
+    if datos is None or nuclear is None or len(datos) < 4:
+        raise ValueError(f"No hay datos nucleares de {nombre}")
+    energia, masa, spin_g, spin_e = datos[:4]
+    if (spin_g, spin_e) != (0.5, 1.5):
+        raise ValueError(f"{nombre} ({spin_g:g} → {spin_e:g}): por ahora solo se analizan isótopos con "
+                         "transición 1/2 → 3/2 (como ⁵⁷Fe y ¹¹⁹Sn)")
+    return isotopo_desde_datos(nombre, nuclear[0], nuclear[1], energia, nuclear[2], masa)
+
+
+# Isótopo del análisis en curso: cada ejecución del motor analiza un espectro, de un isótopo
+ISO = isotopo_fe57()
+
+
+def usar_isotopo(iso):
+    global ISO
+    ISO = iso
+
+
+def sigma_qs_singlete():
+    return ISO.anchura_natural
+
+
+# Desviación típica del logaritmo de la asimetría de un doblete en el término a priori: una
+# asimetría de 2 (o 1/2) cuesta lo mismo que un punto a 1.4σ del ajuste
+SIGMA_LN_RAZON = 0.5
 # Valor inicial de la distribución al probar la versión con distribución de un componente
 SIGMA_INICIAL = {"sigma_qs": 0.2, "sigma_campo": 2.0}
 # Línea base: base · (1 + pendiente · v), por si el espectro no está bien plegado o normalizado
@@ -108,7 +208,7 @@ class Opciones:
     def limites(self, tipo, nombre):
         """Límites del valor medido. Los de LIMITES son físicos: con la escala o la referencia
         libres (o una referencia conocida distinta de 0), el valor medido es (físico − δ)/k."""
-        a, b = LIMITES_TIPO.get(tipo, {}).get(nombre, LIMITES[nombre])
+        a, b = ISO.limites_tipo.get(tipo, {}).get(nombre, ISO.limites[nombre])
         if nombre == "anchura" and self.anchura_min is not None:
             a = max(a, self.anchura_min)
             b = max(b, a + 0.05)
@@ -357,8 +457,8 @@ def lineas(tipo, p):
         # razon: profundidad de la línea de la derecha respecto a la de la izquierda (textura,
         # efecto Goldanskii-Karyagin); el área total no depende de ella
         return p["is"] + np.array([-0.5, 0.5]) * p["qs"], np.array([2.0, 2.0 * p["razon"]]) / (1 + p["razon"])
-    pos = p["is"] + LINEAS_ALFA_FE * p["campo"] / CAMPO_ALFA_FE + SIGNO_CUADRUPOLO * p["qs"] / 2
-    return pos, np.array([3.0, p["razon23"], 1.0, 1.0, p["razon23"], 3.0]) / 3.0
+    pos = p["is"] + ISO.coef * p["campo"] + ISO.signo_q * p["qs"] / 2
+    return pos, np.choose(ISO.clase, [3.0, p["razon23"], 1.0]) / 3.0
 
 
 def anchos_gaussianos(tipo, p):
@@ -368,7 +468,7 @@ def anchos_gaussianos(tipo, p):
     if tipo == "doblete_dist":
         return np.full(2, p["sigma_qs"] / 2)
     if tipo == "sextete_dist":
-        return np.abs(LINEAS_ALFA_FE) / CAMPO_ALFA_FE * p["sigma_campo"]
+        return np.abs(ISO.coef) * p["sigma_campo"]
     return None
 
 
@@ -385,7 +485,9 @@ def absorcion(v, tipo, p):
     pos, rel = lineas(tipo, p)
     gauss = anchos_gaussianos(tipo, p)
     if gauss is None:
-        return p["profundidad"] * sum(r * lorentziana(v, x, p["anchura"]) for x, r in zip(pos, rel))
+        # Todas las líneas a la vez (matriz puntos × líneas)
+        m = p["anchura"] / 2
+        return p["profundidad"] * ((m * m / ((v[:, None] - pos[None, :]) ** 2 + m * m)) @ rel)
     return p["profundidad"] * sum(r * _voigt(v, x, g, p["anchura"]) for x, r, g in zip(pos, rel, gauss))
 
 
@@ -433,13 +535,24 @@ def ajustar(v, y, sigma, tipos, x0, opc, fija=0.0):
     if opc.pendiente is not None:
         x[1] = opc.pendiente
 
+    # Posición de la razón de asimetría de cada doblete en el vector, para el término a priori
+    indices_razon, i = [], 2
+    for t in tipos:
+        if "razon" in PARAMETROS[t]:
+            indices_razon.append(i + PARAMETROS[t].index("razon"))
+        i += len(PARAMETROS[t])
+
     def residuo(xl):
         x[libres] = xl
-        return (modelo(v, x, tipos, fija) - y) / sigma
+        datos = (modelo(v, x, tipos, fija) - y) / sigma
+        # A priori débil: en un polvo los dobletes son simétricos. Solo desempata cuando los datos
+        # no deciden: con cuatro líneas, emparejarlas anidadas o cruzadas da el mismo ajuste si la
+        # asimetría es libre, y la cruzada necesita dobletes muy asimétricos
+        return np.concatenate([datos, np.log(x[indices_razon]) / SIGMA_LN_RAZON])
 
     r = least_squares(residuo, x[libres], bounds=(inferior[libres], superior[libres]), x_scale="jac")
     x[libres] = r.x
-    return x.copy(), float(np.sum(r.fun ** 2))
+    return x.copy(), float(np.sum(r.fun[:len(v)] ** 2))
 
 
 def incertidumbres(v, y, sigma, m, opc):
@@ -493,28 +606,28 @@ def candidatos(v, residuo_rel, sigma_rel, opc):
     mins = minimos(v, residuo_rel, sigma_rel)
     salida = []
     for x, h in mins[:3]:
-        salida.append(("singlete", {"is": x, "anchura": 0.3, "profundidad": max(h, 1e-4)}))
+        salida.append(("singlete", {"is": x, "anchura": ISO.anchura_inicial, "profundidad": max(h, 1e-4)}))
     mins = mins[:6]
     for i, (x1, h1) in enumerate(mins):
         for x2, h2 in mins[i + 1:]:
             sep = abs(x2 - x1)
             h = max(min(h1, h2), 1e-4)
             if 0.2 <= sep <= 4.0:
-                salida.append(("doblete", {"is": (x1 + x2) / 2, "qs": sep, "anchura": 0.3,
+                salida.append(("doblete", {"is": (x1 + x2) / 2, "qs": sep, "anchura": ISO.anchura_inicial,
                                            "profundidad": h, "razon": h2 / h1 if x2 > x1 else h1 / h2}))
             # Los dos mínimos como las líneas 1 y 6, 2 y 5 o 3 y 4 de un sextete: las exteriores
             # pueden quedar fuera del intervalo de velocidades medido
             for k in (5, 4, 3):
-                campo = sep * CAMPO_ALFA_FE / (2 * LINEAS_ALFA_FE[k])
+                campo = sep / (2 * ISO.coef[k])
                 campo_min, campo_max = opc.limites("sextete", "campo")
                 if campo_min <= campo <= campo_max:
-                    salida.append(("sextete", {"is": (x1 + x2) / 2, "qs": 0.0, "campo": campo, "anchura": 0.3,
+                    salida.append(("sextete", {"is": (x1 + x2) / 2, "qs": 0.0, "campo": campo, "anchura": ISO.anchura_inicial,
                                                "profundidad": h, "razon23": 2.0}))
     # Un doblete poco resuelto y una absorción ancha centrada en el mínimo más profundo
     if mins:
         x, h = mins[0]
-        salida.append(("doblete", {"is": x, "qs": 0.5, "anchura": 0.3, "profundidad": max(h / 2, 1e-4), "razon": 1.0}))
-        salida.append(("singlete", {"is": x, "anchura": 1.5, "profundidad": max(h / 3, 1e-4)}))
+        salida.append(("doblete", {"is": x, "qs": 0.5, "anchura": ISO.anchura_inicial, "profundidad": max(h / 2, 1e-4), "razon": 1.0}))
+        salida.append(("singlete", {"is": x, "anchura": 5 * ISO.anchura_inicial, "profundidad": max(h / 3, 1e-4)}))
     return salida
 
 
@@ -533,6 +646,26 @@ def en_limite(tipo, p, opc):
     return False
 
 
+def preseleccionar(v, y, sigma, m, cands):
+    """
+    Los PRESELECCION puntos de partida que más prometen, sin ajustarlos: para cada uno, la
+    profundidad óptima de su forma (con los demás parámetros en el valor inicial) sale de una
+    fórmula cerrada (mínimos cuadrados lineales), y con ella cuánto bajaría el χ².
+    """
+    resto = y - modelo(v, m.x, m.tipos)
+    fondo = m.x[0] * (1 + m.x[1] * v)
+    w = 1 / sigma ** 2
+    puntuados = []
+    for tipo, p in cands:
+        forma = fondo * absorcion(v, tipo, dict(p, profundidad=1.0))
+        # Añadir el componente resta fondo·h·forma al modelo: h* minimiza |resto + h·forma|²
+        num, den = float(np.sum(-resto * forma * w)), float(np.sum(forma * forma * w))
+        mejora = num * num / den if den > 0 and num > 0 else 0.0
+        puntuados.append((mejora, tipo, p))
+    puntuados.sort(key=lambda c: -c[0])
+    return [(tipo, p) for _, tipo, p in puntuados[:PRESELECCION]]
+
+
 def ampliar(v, y, sigma, m, opc):
     """Modelos con un componente más que m: los FINALISTAS mejores."""
     residuo_rel = (y - modelo(v, m.x, m.tipos)) / m.x[0]
@@ -540,19 +673,32 @@ def ampliar(v, y, sigma, m, opc):
     _, comps = desempaquetar(m.x, m.tipos)
     fija = sum((absorcion(v, t, c) for t, c in zip(m.tipos, comps)), np.zeros_like(v))
     rapidos = []
-    for tipo, p in candidatos(v, residuo_rel, sigma / m.x[0], opc):
+    for tipo, p in preseleccionar(v, y, sigma, m, candidatos(v, residuo_rel, sigma / m.x[0], opc)):
         x0 = np.concatenate([m.x[:2], [p[nombre] for nombre in PARAMETROS[tipo]]])
         xa, chi2a = ajustar(v, y, sigma, [tipo], x0, opc, fija)
         rapidos.append((chi2a, tipo, xa))
     rapidos.sort(key=lambda r: r[0])
+    # Los FINALISTAS mejores con componentes nuevos distintos: muchos puntos de partida acaban en
+    # el mismo componente, y si los finalistas fueran copias el haz no exploraría alternativas
+    # (p. ej. emparejar cuatro líneas en dos dobletes anidados en lugar de cruzados)
+    finalistas, vistos = [], set()
+    for chi2a, tipo, xa in rapidos:
+        nuevo = desempaquetar(xa, [tipo])[1][0]
+        clave = (tipo, round(float(nuevo["is"]), 1), round(abs(float(nuevo.get("qs", 0))), 1),
+                 round(float(nuevo.get("campo", 0))))
+        if clave not in vistos:
+            vistos.add(clave)
+            finalistas.append((chi2a, tipo, xa))
+        if len(finalistas) == FINALISTAS:
+            break
     # Ajuste completo, todos los componentes a la vez, de los mejores
     hijos = []
-    for _, tipo, xa in rapidos[:FINALISTAS]:
+    for _, tipo, xa in finalistas:
         nuevos = m.tipos + [tipo]
         xc, chi2c = ajustar(v, y, sigma, nuevos, np.concatenate([xa[:2], m.x[2:], xa[2:]]), opc)
         if en_limite(tipo, desempaquetar(xc, nuevos)[1][-1], opc):
             continue
-        hijos.append(Modelo(nuevos, xc, chi2c, chi2c + len(xc) * np.log(len(v))))
+        hijos.append(nuevo_modelo(nuevos, xc, chi2c, len(v)))
         # La versión con distribución del mismo componente, partiendo de su ajuste: el BIC
         # decide si el parámetro de más merece la pena
         if tipo in ("doblete", "sextete"):
@@ -564,8 +710,49 @@ def ampliar(v, y, sigma, m, opc):
             x0 = np.concatenate([xc[:-len(PARAMETROS[tipo])], [nuevo[n] for n in PARAMETROS[con_dist]]])
             xd, chi2d = ajustar(v, y, sigma, tipos_d, x0, opc)
             if not en_limite(con_dist, desempaquetar(xd, tipos_d)[1][-1], opc):
-                hijos.append(Modelo(tipos_d, xd, chi2d, chi2d + len(xd) * np.log(len(v))))
+                hijos.append(nuevo_modelo(tipos_d, xd, chi2d, len(v)))
     return hijos
+
+
+def penalizacion(tipos, x):
+    """Término a priori de la asimetría de los dobletes (el mismo que en ajustar), para que el
+    BIC compare descomposiciones que ajustan igual los datos."""
+    _, comps = desempaquetar(x, tipos)
+    return float(sum((np.log(c["razon"]) / SIGMA_LN_RAZON) ** 2 for c in comps if "razon" in c))
+
+
+def nuevo_modelo(tipos, x, chi2, n):
+    return Modelo(tipos, x, chi2, chi2 + penalizacion(tipos, x) + len(x) * np.log(n))
+
+
+def reemparejar(v, y, sigma, m, opc):
+    """
+    Con dos dobletes, sus cuatro líneas se pueden emparejar de tres maneras (anidadas, cruzadas
+    o una dentro de otra) que ajustan igual de bien si la asimetría es libre. La búsqueda llega
+    a una según por dónde empezó: aquí se prueban las otras dos, y decide el BIC con el término
+    a priori de simetría.
+    """
+    _, comps = desempaquetar(m.x, m.tipos)
+    dobletes = [i for i, t in enumerate(m.tipos) if t == "doblete"]
+    salida = []
+    for a_ in range(len(dobletes)):
+        for b_ in range(a_ + 1, len(dobletes)):
+            i, j = dobletes[a_], dobletes[b_]
+            lineas_ = sorted(float(c["is"]) + sg * abs(float(c["qs"])) / 2 for c in (comps[i], comps[j]) for sg in (-1, 1))
+            l1, l2, l3, l4 = lineas_
+            actual = {tuple(sorted(round(float(c["is"]) + sg * abs(float(c["qs"])) / 2, 6) for sg in (-1, 1)))
+                      for c in (comps[i], comps[j])}
+            for (p1, p2), (p3, p4) in (((l1, l2), (l3, l4)), ((l1, l3), (l2, l4)), ((l1, l4), (l2, l3))):
+                if {(round(p1, 6), round(p2, 6)), (round(p3, 6), round(p4, 6))} == actual:
+                    continue   # el emparejamiento que ya tiene
+                x = m.x.copy()
+                for k, (u, w) in zip((i, j), ((p1, p2), (p3, p4))):
+                    inicio = 2 + sum(len(PARAMETROS[t]) for t in m.tipos[:k])
+                    nuevo = dict(comps[k], **{"is": (u + w) / 2, "qs": w - u, "razon": 1.0})
+                    x[inicio:inicio + len(PARAMETROS["doblete"])] = [nuevo[n] for n in PARAMETROS["doblete"]]
+                xr, chi2r = ajustar(v, y, sigma, m.tipos, x, opc)
+                salida.append(nuevo_modelo(m.tipos, xr, chi2r, len(v)))
+    return salida
 
 
 def firma(m):
@@ -606,6 +793,7 @@ def descomponer(v, y, sigma, opc=None):
         hijos = [h for m in haz for h in ampliar(v, y, sigma, m, opc)]
         if not hijos:
             break
+        hijos += reemparejar(v, y, sigma, min(hijos, key=lambda m: m.bic), opc)
         todos += hijos
         hijos.sort(key=lambda m: m.bic)
         if mejor.bic - hijos[0].bic < MEJORA_BIC:
@@ -737,7 +925,7 @@ def leer_huellas(rutas, carpeta_datos=None):
 
 @lru_cache(maxsize=4096)
 def _sod(temperatura, debye):
-    return doppler_segundo_orden(temperatura, debye, MASA_FE57)
+    return doppler_segundo_orden(temperatura, debye, ISO.masa)
 
 
 @lru_cache(maxsize=4096)
@@ -779,7 +967,7 @@ def filas(tipo, c, s, sitio):
     sitio de una huella: filas (medido, σ medida, referencia, σ huella, 1 si lleva δ, 1 si
     escala con k), o None si los tipos no son compatibles. Un singlete y un doblete poco
     desdoblado se confunden: se comparan como dobletes (el singlete con QS = 0 ±
-    SIGMA_QS_SINGLETE); entre dos singletes solo cuenta el IS. La incertidumbre de la huella es
+    sigma_qs_singlete()); entre dos singletes solo cuenta el IS. La incertidumbre de la huella es
     la suya si la tiene, o la de SIGMA_HUELLA.
     """
     tipo, tipo_sitio, ref, sref = base(tipo), sitio["tipo"], sitio["p"], sitio["s"]
@@ -794,8 +982,8 @@ def filas(tipo, c, s, sitio):
         f += [(c["qs"], s["qs"], ref["qs"], sh("qs"), 0.0, 1.0),
               (c["campo"], s["campo"], ref["campo"], sh("campo"), 0.0, 1.0)]
     elif not (tipo == "singlete" and tipo_sitio == "singlete"):
-        qs, sqs = (abs(c["qs"]), s["qs"]) if tipo == "doblete" else (0.0, SIGMA_QS_SINGLETE)
-        sqs_ref = np.hypot(sh("qs"), SIGMA_QS_SINGLETE if tipo_sitio == "singlete" else 0.0)
+        qs, sqs = (abs(c["qs"]), s["qs"]) if tipo == "doblete" else (0.0, sigma_qs_singlete())
+        sqs_ref = np.hypot(sh("qs"), sigma_qs_singlete() if tipo_sitio == "singlete" else 0.0)
         f.append((qs, sqs, abs(ref.get("qs", 0.0)), sqs_ref, 0.0, 1.0))
     return f
 
@@ -1023,22 +1211,38 @@ def calibracion_desde_args(args):
     return None
 
 
+def configurar(args):
+    """Lo común a "verificar" y "refinar": el isótopo, los datos experimentales, la calibración y
+    la carpeta con los datos de los materiales (por defecto, la de las huellas de la aplicación).
+
+    Una calibración con α-Fe fija la escala de velocidad. Con ⁵⁷Fe fija también la referencia
+    del IS (el α-Fe); con otro isótopo no: el cero de la calibración es el del α-Fe medido con
+    la fuente de ⁵⁷Co, y el IS de ese isótopo va respecto a su propio patrón (CaSnO3 para ¹¹⁹Sn).
+    """
+    carpeta = args.carpeta_datos or os.path.dirname(os.path.abspath(args.huellas[0]))
+    try:
+        usar_isotopo(cargar_isotopo(args.isotopo, carpeta))
+    except (ValueError, OSError) as e:
+        raise SystemExit(f"{args.isotopo}: {e}")
+    opc = opciones_desde_args(args)
+    calibracion = calibracion_desde_args(args)
+    if calibracion and calibracion[0] in ("alfa_fe", "recoil"):
+        opc.escala = (1.0, 1.0)
+        if args.isotopo == "Fe57":
+            opc.referencia_is = 0.0
+    if not 0 < opc.escala[0] <= opc.escala[1]:
+        raise SystemExit("el intervalo de la escala de velocidad no es válido")
+    return opc, calibracion, carpeta
+
+
 def comando_verificar(args):
     import time
 
     inicio = time.perf_counter()
-    opc = opciones_desde_args(args)
-    calibracion = calibracion_desde_args(args)
-    # Con una calibración de α-Fe la escala y la referencia del IS (el α-Fe) son conocidas
-    if calibracion and calibracion[0] in ("alfa_fe", "recoil"):
-        opc.referencia_is = 0.0
-        opc.escala = (1.0, 1.0)
-    if not 0 < opc.escala[0] <= opc.escala[1]:
-        raise SystemExit("verificar: el intervalo de la escala de velocidad no es válido")
+    opc, calibracion, carpeta = configurar(args)
     v, y, sigma, info = preparar(args.archivo, calibracion)
     mejor, alternativas = descomponer(v, y, sigma, opc)
-    # Debye y magnetismo de los materiales de Nexus: junto a las huellas de la aplicación
-    materiales = leer_huellas(args.huellas, args.carpeta_datos or os.path.dirname(os.path.abspath(args.huellas[0])))
+    materiales = leer_huellas(args.huellas, carpeta)
     modelos = [mejor] + alternativas
     for m in modelos:
         incertidumbres(v, y, sigma, m, opc)
@@ -1074,6 +1278,9 @@ def comando_verificar(args):
         f.write(f"velocidad_min={v.min():.4f}\nvelocidad_max={v.max():.4f}\n")
         f.write(f"materiales={len(usados)}\n")
         f.write(f"descartados_formula={mejor.descartados}\n")
+        # Velocidad de las líneas exteriores del sextete por tesla: con ella se calcula qué campos
+        # caben en el intervalo medido
+        f.write(f"linea_exterior={float(np.max(np.abs(ISO.coef))):.6f}\n")
         f.write(f"calibracion={info['metodo']}\n")
         if info["metodo"] == "alfa_fe":
             f.write(f"calibracion_anchura={np.mean(info['anchura']):.4f}\n")

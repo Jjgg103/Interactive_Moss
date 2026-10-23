@@ -25,7 +25,7 @@ def analizar(archivo, opc=None, calibracion=None):
     vel, y, s, _ = a.preparar(archivo, calibracion)
     mejor, _ = a.descomponer(vel, y, s, opc)
     a.incertidumbres(vel, y, s, mejor, opc)
-    a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc)
+    a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc, a.ISO.nombre)
     return mejor
 
 
@@ -218,7 +218,7 @@ def test_razon_de_areas_descarta_magnetita_imposible(tmp_path):
 
 # ---------------------------------------------------------------- Espectros simulados con Nexus
 
-def espectro_nexus(capas, vmax, fwhm_campo=0.0):
+def espectro_nexus(capas, vmax, fwhm_campo=0.0, isotopo="Fe57"):
     """Espectro calculado con Nexus; fwhm_campo > 0: distribución gaussiana del campo (T)."""
     nx = pytest.importorskip("nexus")
     v = np.linspace(-vmax, vmax, N)
@@ -232,7 +232,7 @@ def espectro_nexus(capas, vmax, fwhm_campo=0.0):
                 h.SetMagneticFieldDistribution(nx.lib.distribution.Gaussian(41, fwhm_campo))
         muestra.append(nx.Layer(material=m, thickness=espesor))
     exp = nx.Experiment(beam=nx.Beam(polarization=0), objects=[nx.Sample(layers=muestra)],
-                        isotope=nx.lib.moessbauer.Fe57)
+                        isotope=getattr(nx.lib.moessbauer, isotopo))
     t = np.real(np.array(nx.MoessbauerSpectrum(experiment=exp, velocity=v, id="s").Calculate())).flatten()
     return v, np.random.default_rng(1).poisson(1e6 * t / t.max()).astype(float)
 
@@ -308,6 +308,66 @@ def test_refinamiento_recupera_la_fraccion_de_cada_fase(tmp_path):
     nombres = [f["nombre"] for f in r["fases"]]
     assert r["fracciones"][nombres.index("alfa-Fe")] == pytest.approx(n_fe / (n_fe + n_he), abs=0.01)
     assert r["chi2_reducido"] < 1.2
+
+
+# ---------------------------------------------------------------- Otros isótopos (¹¹⁹Sn)
+
+@pytest.fixture
+def estano():
+    """Analiza como ¹¹⁹Sn durante la prueba y vuelve al ⁵⁷Fe al terminar."""
+    a.usar_isotopo(a.cargar_isotopo("Sn119", CARPETA))
+    yield
+    a.usar_isotopo(a.isotopo_fe57())
+
+
+def test_patron_desde_factores_g_reproduce_el_alfa_fe():
+    g = a.isotopo_desde_datos("Fe57", 0.18121, -0.10348, 14412.497, 0.0970, 56.935)
+    assert np.allclose(g.coef, a.isotopo_fe57().coef, rtol=0.002)
+    assert list(g.clase) == [0, 1, 2, 2, 1, 0] and list(g.signo_q) == [1, -1, -1, -1, -1, 1]
+
+
+def test_isotopo_no_soportado():
+    with pytest.raises(ValueError, match="1/2 → 3/2"):
+        a.cargar_isotopo("Eu151", CARPETA)
+
+
+def test_sextete_de_estano_simulado_con_nexus(tmp_path, estano):
+    v, y = espectro_nexus([("SnO2", [(1.5, 10.0, 0.3, 1)], 2000)], 12, isotopo="Sn119")
+    vel, y, s, _ = a.preparar(guardar(tmp_path / "s.txt", v, y))
+    mejor, _ = a.descomponer(vel, y, s, a.Opciones())
+    _, comps = a.desempaquetar(mejor.x, mejor.tipos)
+    assert mejor.tipos == ["sextete"]
+    assert comps[0]["campo"] == pytest.approx(10.0, abs=0.05)
+    assert comps[0]["qs"] == pytest.approx(0.3, abs=0.02)
+
+
+@pytest.mark.parametrize("capas, esperados", [
+    ([("SnO2", [(0.0, 0, 0.5, 1)], 2000)], {"SnO2"}),
+    ([("SnO", [(2.7, 0, 1.4, 1)], 2000)], {"SnO"}),
+    ([("SnO2", [(0.0, 0, 0.5, 1)], 1500), ("SnO", [(2.7, 0, 1.4, 1)], 1500)], {"SnO2", "SnO"}),
+], ids=["SnO2", "SnO", "SnO2+SnO"])
+def test_identifica_oxidos_de_estano(tmp_path, estano, capas, esperados):
+    v, y = espectro_nexus(capas, 8, isotopo="Sn119")
+    mejor = analizar(guardar(tmp_path / "e.txt", v, y))
+    assert mejor.veredicto == "si" and mejor.confianza == "alta"
+    assert materiales(mejor) == esperados
+
+
+def test_refinamiento_de_estano(tmp_path, estano):
+    nx = pytest.importorskip("nexus")
+    import refinar
+    v, y = espectro_nexus([("SnO2", [(0.0, 0, 0.5, 1)], 1500), ("SnO", [(2.7, 0, 1.4, 1)], 1500)], 8, isotopo="Sn119")
+    vel, y, s, _ = a.preparar(guardar(tmp_path / "e.txt", v, y))
+    opc = a.Opciones()
+    mejor, _ = a.descomponer(vel, y, s, opc)
+    a.incertidumbres(vel, y, s, mejor, opc)
+    usados = a.verificar(mejor, a.leer_huellas(HUELLAS, CARPETA), opc, "Sn119")
+    r = refinar.refinar(vel, y, s, mejor, mejor.hipotesis[0], usados, opc)
+    s2, s1 = nx.lib.material.SnO2, nx.lib.material.SnO
+    n2 = s2.isotope_number_density / s2.abundance.value * 1500
+    n1 = s1.isotope_number_density / s1.abundance.value * 1500
+    nombres = [f["nombre"] for f in r["fases"]]
+    assert r["fracciones"][nombres.index("SnO2")] == pytest.approx(n2 / (n1 + n2), abs=0.02)
 
 
 # ---------------------------------------------------------------- Espectros reales (opcional)

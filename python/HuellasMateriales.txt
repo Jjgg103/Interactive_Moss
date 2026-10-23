@@ -4,10 +4,12 @@
 #
 # Formato:  nombre = material_nexus ; isótopo ; sitio | sitio | ... ; fórmula ; opciones
 #   material_nexus   nombre en nx.lib.material para simularlo ("-" si no hay)
+#   isótopo          Fe57, Sn119... (solo se comparan las huellas del isótopo del espectro)
 #   sitio            singlete IS
 #                    doblete  IS QS
 #                    sextete  IS 2ε B
-#                    IS (mm/s, respecto al α-Fe), QS y 2ε (mm/s), B (T). Cada valor puede llevar
+#                    IS (mm/s, respecto al patrón del isótopo: α-Fe para ⁵⁷Fe, CaSnO3 para ¹¹⁹Sn),
+#                    QS y 2ε (mm/s), B (T). Cada valor puede llevar
 #                    su incertidumbre entre paréntesis: 0.37(2) = 0.37 ± 0.02 (sin ella se usa
 #                    una por defecto). @peso al final del sitio: razón de áreas entre los sitios.
 #   fórmula          elementos del material (opcional): si se da la fórmula de la muestra, se
@@ -35,3 +37,12 @@ magnetita        = Fe3O4       ; Fe57 ; sextete 0.27(3) -0.02(3) 49.0(5) @1 | se
 permalloy        = Py          ; Fe57 ; sextete 0.05(5) 0.00(5) 29.0(15) ; Ni80Fe20
 # Acero inoxidable austenítico (304/316): paramagnético
 acero inoxidable = SS_enriched ; Fe57 ; singlete -0.09(3) ; FeCrNi
+
+# ---- ¹¹⁹Sn: IS respecto a CaSnO3 / BaSnO3 (el patrón y las fuentes habituales)
+# Óxidos (Jumas, revisión de espectroscopía Mössbauer de ¹¹⁹Sn): Sn(IV) en SnO2 con el octaedro
+# poco distorsionado; Sn(II) en SnO con coordinación SnO4 muy anisótropa
+SnO2             = SnO2        ; Sn119 ; doblete 0.00(3) 0.50(5) ; SnO2
+SnO              = SnO         ; Sn119 ; doblete 2.70(5) 1.40(8) ; SnO
+# Estaño metálico (β-Sn): valores aproximados, no verificados con bibliografía; por debajo de
+# ~286 K puede pasar lentamente a α-Sn (IS ≈ 2.0)
+beta-Sn          = Sn          ; Sn119 ; singlete 2.55(10) ; Sn

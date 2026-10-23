@@ -22,7 +22,32 @@ import java.util.Map;
  * devuelve también las alternativas.
  */
 public final class VerificarEspectro {
-    public static final String ISOTOPO = "Fe57";   // por ahora, solo Fe57
+    /**
+     * Isótopos que se pueden analizar: los de transición 1/2 → 3/2 (como ⁵⁷Fe y ¹¹⁹Sn) con datos
+     * nucleares (DatosIsotopos.txt y NuclearIsotopos.txt, que escribe "moss_engine listar").
+     * ⁵⁷Fe primero; si faltan los archivos, solo ⁵⁷Fe.
+     */
+    public static List<String> isotoposAnalizables() {
+        List<String> lista = new ArrayList<>(List.of("Fe57"));
+        try {
+            java.util.Set<String> nucleares = new java.util.HashSet<>();
+            for (String l : Files.readAllLines(Configuracion.archivo("NuclearIsotopos.txt"), StandardCharsets.UTF_8)) {
+                if (l.contains("=")) nucleares.add(l.substring(0, l.indexOf('=')).trim());
+            }
+            for (String l : Files.readAllLines(Configuracion.archivo("DatosIsotopos.txt"), StandardCharsets.UTF_8)) {
+                String[] p = l.split("=", 2);
+                if (p.length < 2) continue;
+                String[] v = p[1].split(";");
+                if (v.length == 4 && Double.parseDouble(v[2]) == 0.5 && Double.parseDouble(v[3]) == 1.5
+                        && nucleares.contains(p[0].trim()) && !lista.contains(p[0].trim())) {
+                    lista.add(p[0].trim());
+                }
+            }
+        } catch (IOException | NumberFormatException e) {
+            System.out.println("No se pudieron leer los datos de los isótopos: " + e.getMessage());
+        }
+        return lista;
+    }
     private static final String HUELLAS = "HuellasMateriales.txt";
     private static final String HUELLAS_USUARIO = "HuellasUsuario.txt";
     // Incertidumbre mínima de una huella nueva: la del ajuste no incluye la variación entre
@@ -150,10 +175,11 @@ public final class VerificarEspectro {
      */
     public static Refinamiento refinar(File archivo, List<String> datosExperimentales, int modelo, int hipotesis,
                                        String nombre) throws IOException, InterruptedException {
+        // datosExperimentales lleva el isótopo (--isotopo): ver PanelDatosExperimentales
         Path datos = Configuracion.archivoTrabajo(nombre + ".txt");
         Path informe = Configuracion.archivoTrabajo(nombre + "_informe.txt");
         List<String> comando = Configuracion.comandoMotor();
-        comando.addAll(List.of("refinar", "--archivo", archivo.getAbsolutePath(), "--isotopo", ISOTOPO,
+        comando.addAll(List.of("refinar", "--archivo", archivo.getAbsolutePath(),
                 "--modelo", String.valueOf(modelo), "--hipotesis", String.valueOf(hipotesis),
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
         comando.addAll(datosExperimentales);
@@ -200,7 +226,7 @@ public final class VerificarEspectro {
 
     /**
      * Bloquea hasta que termina el motor: llamar fuera del EDT. datosExperimentales: argumentos
-     * del motor con la calibración y los datos conocidos (ver PanelDatosExperimentales).
+     * del motor con el isótopo, la calibración y los datos conocidos (ver PanelDatosExperimentales).
      * nombre: base de los archivos de intercambio en la carpeta de trabajo.
      */
     public static Resultado verificar(File archivo, List<String> datosExperimentales, String nombre)
@@ -208,7 +234,7 @@ public final class VerificarEspectro {
         Path datos = Configuracion.archivoTrabajo(nombre + ".txt");
         Path informe = Configuracion.archivoTrabajo(nombre + "_informe.txt");
         List<String> comando = Configuracion.comandoMotor();
-        comando.addAll(List.of("verificar", "--archivo", archivo.getAbsolutePath(), "--isotopo", ISOTOPO,
+        comando.addAll(List.of("verificar", "--archivo", archivo.getAbsolutePath(),
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
         comando.addAll(datosExperimentales);
         comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
@@ -232,9 +258,9 @@ public final class VerificarEspectro {
      * su fórmula química y su densidad (g/cm³; las dos opcionales: vacía y NaN), y la temperatura
      * de la medida (K, NaN si no se conoce). Con varios sitios guarda también la razón de sus áreas.
      */
-    public static String anadirHuella(String nombreMaterial, List<Componente> sitios, String formula,
+    public static String anadirHuella(String nombreMaterial, String isotopo, List<Componente> sitios, String formula,
                                       double temperatura, double densidad) throws IOException {
-        StringBuilder linea = new StringBuilder(nombreMaterial).append(" = - ; ").append(ISOTOPO).append(" ; ");
+        StringBuilder linea = new StringBuilder(nombreMaterial).append(" = - ; ").append(isotopo).append(" ; ");
         double total = sitios.stream().mapToDouble(Componente::fraccion).sum();
         for (int i = 0; i < sitios.size(); i++) {
             if (i > 0) linea.append(" | ");

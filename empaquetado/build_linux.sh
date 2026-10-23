@@ -65,7 +65,7 @@ cp -r "$(dirname "$NEXUS_ORIGEN")"/nexus-*.dist-info "$SITE/"   # metadatos (ver
 cp -r "$BUILD/pyinstaller/dist/moss_engine" "$ENTRADA/motor"
 cp python/Materiales.txt python/Isotopos.txt python/MaterialIsotopo.txt \
    python/DatosIsotopos.txt python/DebyeMateriales.txt python/MagnetismoMateriales.txt \
-   python/HuellasMateriales.txt "$ENTRADA/python/"
+   python/HuellasMateriales.txt python/NuclearIsotopos.txt "$ENTRADA/python/"
 
 echo "==> [2/3] Interfaz Java"
 javac --release 25 -encoding UTF-8 -d "$BUILD/clases" $(find src/main/java -name '*.java')
