@@ -4,14 +4,22 @@
 # En lugar de recorrer materiales y parámetros con Nexus (muy costoso), el espectro se
 # descompone en componentes (singletes, dobletes y sextetes) con un ajuste analítico de
 # lorentzianas en la aproximación de absorbente delgado, que tarda milisegundos, y los
-# parámetros hiperfinos obtenidos (IS, QS, B) se comparan con las "huellas" de los materiales
-# de la biblioteca (HuellasMateriales.txt y las que añade el usuario).
+# parámetros hiperfinos obtenidos (IS, QS, B), con su incertidumbre, se comparan
+# estadísticamente con las "huellas" de los materiales de la biblioteca
+# (HuellasMateriales.txt y las que añade el usuario).
 #
 # Pasos:
-#   1. Preparar: leer el archivo; si es por canal, calibrar con un .cal de Recoil y plegar.
-#   2. Descomponer: añadir componentes uno a uno mientras el criterio BIC mejore.
-#   3. Verificar: asignar cada componente a un sitio de algún material de la biblioteca.
+#   1. Preparar: leer el archivo; si es por canal, calibrar (con un espectro de α-Fe, un .cal
+#      de Recoil o la velocidad máxima del transductor) y plegar.
+#   2. Descomponer: búsqueda en haz que añade componentes mientras el criterio BIC mejore.
+#      Las descomposiciones casi igual de buenas se devuelven como alternativas.
+#   3. Verificar: asignar cada componente a un sitio de algún material de la biblioteca con
+#      una prueba χ² que combina la incertidumbre del ajuste y la de la huella.
+#
+# Los datos experimentales que el usuario no conoce (punto de plegado, referencia del IS,
+# anchura mínima, pendiente de la línea base) se dejan libres y se ajustan.
 import re
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -22,16 +30,19 @@ LINEAS_ALFA_FE = np.array([-5.3123, -3.0760, -0.8397, 0.8397, 3.0760, 5.3123])
 # Desplazamiento cuadrupolar en el sextete: las líneas 1 y 6 se mueven +ε y las 2-5, -ε (2ε = QS)
 SIGNO_CUADRUPOLO = np.array([1, -1, -1, -1, -1, 1])
 
-# Tolerancias de la comparación con las huellas
-TOL_IS = 0.10     # mm/s
-TOL_QS = 0.15     # mm/s (desdoblamiento del doblete o 2ε del sextete)
-TOL_CAMPO = 1.5   # T
+# Comparación con las huellas: dispersión propia de cada huella (muestras distintas, pequeñas
+# diferencias de temperatura o de calibración), que se suma en cuadratura a la del ajuste.
+# Se acepta la coincidencia si la probabilidad (prueba χ²) es al menos PROBABILIDAD_MINIMA.
+SIGMA_HUELLA = {"is": 0.04, "qs": 0.06, "campo": 0.6}   # mm/s, mm/s, T
+SIGMA_QS_SINGLETE = 0.10     # un singlete puede ser un doblete sin resolver
+PROBABILIDAD_MINIMA = 0.05
 AREA_MINIMA = 0.03   # componentes con menos área relativa no cuentan en el veredicto
 
 MAX_COMPONENTES = 3
 MEJORA_BIC = 10.0    # un componente nuevo se acepta solo si baja el BIC al menos esto
 FINALISTAS = 3       # puntos de partida que pasan del ajuste rápido (solo el componente nuevo) al completo
 HAZ = 3              # modelos que se siguen ampliando en cada paso (búsqueda en haz)
+MAX_ALTERNATIVAS = 2
 
 # Parámetros de cada tipo de componente (además de la línea base común)
 PARAMETROS = {
@@ -48,10 +59,39 @@ LIMITES = {
 LIMITES_TIPO = {"sextete": {"anchura": (0.15, 1.0), "qs": (-1.0, 1.0)}}
 # Línea base: base · (1 + pendiente · v), por si el espectro no está bien plegado o normalizado
 LIMITE_PENDIENTE = 0.02   # por mm/s
+# Desplazamiento de la referencia del IS cuando no se conoce (búsqueda en rejilla)
+LIMITE_REFERENCIA = 0.5   # mm/s
 
 
-def limites(tipo, nombre):
-    return LIMITES_TIPO.get(tipo, {}).get(nombre, LIMITES[nombre])
+@dataclass
+class Opciones:
+    """Datos experimentales: None = libre (se ajusta)."""
+    anchura_min: float | None = None     # mm/s: ninguna línea más estrecha que esto
+    pendiente: float | None = None       # pendiente de la línea base, por mm/s
+    referencia_is: float | None = 0.0    # mm/s que se suman al IS para tenerlo respecto al α-Fe
+
+    def limites(self, tipo, nombre):
+        a, b = LIMITES_TIPO.get(tipo, {}).get(nombre, LIMITES[nombre])
+        if nombre == "anchura" and self.anchura_min is not None:
+            a = max(a, self.anchura_min)
+            b = max(b, a + 0.05)
+        return a, b
+
+
+@dataclass
+class Modelo:
+    """Una descomposición: tipos de los componentes, parámetros (línea base y componentes), χ²,
+    incertidumbres y el resultado de la comparación con la biblioteca."""
+    tipos: list
+    x: np.ndarray
+    chi2: float
+    bic: float = 0.0
+    sigma: np.ndarray | None = None
+    fracciones: np.ndarray | None = None
+    sigma_fracciones: np.ndarray | None = None
+    veredicto: str = "no"
+    asignacion: dict = field(default_factory=dict)
+    referencia: float = 0.0
 
 
 # ---------------------------------------------------------------- 1. Preparar
@@ -77,66 +117,184 @@ def leer_espectro(ruta):
     return np.array(filas)
 
 
-def leer_calibracion(ruta):
-    """Recta de velocidad v = a·posición + b de cada mitad (LHS, RHS) de un .cal de Recoil.
-    Las posiciones de Recoil son el índice del canal (desde 0) + 0.5: así lo dan sus picos
-    de calibración comparados con un ajuste del espectro de α-Fe."""
+def leer_calibracion_recoil(ruta, n):
+    """Velocidad de cada canal con las rectas v = a·posición + b de cada mitad (LHS, RHS) de un
+    .cal de Recoil. Las posiciones de Recoil son el índice del canal (desde 0) + 0.5: así lo dan
+    sus picos de calibración comparados con un ajuste del espectro de α-Fe. Recoil guarda
+    además una corrección por spline cuyos coeficientes no están en el archivo: no se aplica."""
     with open(ruta, encoding="latin-1") as f:
         lineas = [l.strip() for l in f]
-    rectas = []
-    for linea in lineas[2:4]:
-        a, b = (float(x) for x in linea.split()[:2])
-        rectas.append((a, b))
-    if len(rectas) != 2:
+    try:
+        rectas = [tuple(float(x) for x in linea.split()[:2]) for linea in lineas[2:4]]
+    except ValueError:
+        rectas = []
+    if len(rectas) != 2 or any(len(r) != 2 for r in rectas):
         raise ValueError(f"{ruta}: no es un archivo de calibración de Recoil")
-    return rectas
-
-
-def plegar(cuentas, calibracion):
-    """Velocidad de cada canal con la calibración y suma de las dos mitades (onda triangular):
-    las cuentas de la segunda mitad se interpolan en las velocidades de la primera."""
-    n = len(cuentas)
-    mitad = n // 2
     posicion = np.arange(n) + 0.5
-    (a1, b1), (a2, b2) = calibracion
-    v1 = a1 * posicion[:mitad] + b1
-    v2 = a2 * posicion[mitad:] + b2
-    c1, c2 = cuentas[:mitad], cuentas[mitad:]
-    orden = np.argsort(v2)
-    v2, c2 = v2[orden], c2[orden]
-    dentro = (v1 >= v2[0]) & (v1 <= v2[-1])
-    v = v1[dentro]
-    return v, c1[dentro] + np.interp(v, v2, c2)
+    mitad = n // 2
+    (a1, b1), (a2, b2) = rectas
+    return np.concatenate([a1 * posicion[:mitad] + b1, a2 * posicion[mitad:] + b2])
 
 
-def preparar(ruta, ruta_calibracion=None):
-    """Velocidades, intensidades y su incertidumbre. Con una sola columna (cuentas por canal)
-    hace falta la calibración."""
-    datos = leer_espectro(ruta)
-    if datos.shape[1] == 1:
-        if ruta_calibracion is None:
-            raise ValueError("El espectro está por canal: hace falta un archivo de calibración (.cal)")
-        v, y = plegar(datos[:, 0], leer_calibracion(ruta_calibracion))
-    else:
-        v, y = datos[:, 0], datos[:, 1]
-        orden = np.argsort(v)
-        v, y = v[orden], y[orden]
-    # Cuentas: error de Poisson. Transmisión ya normalizada: ruido estimado de las diferencias
-    # entre puntos vecinos (la señal varía poco de un punto al siguiente)
-    if np.all(y > 100) and np.allclose(y, np.round(y)):
-        sigma = np.sqrt(y)
-    else:
-        sigma = np.full_like(y, 1.4826 * np.median(np.abs(np.diff(y) - np.median(np.diff(y)))) / np.sqrt(2))
-    return v, y, sigma
+def plegar(cuentas, v, subida):
+    """Suma de las dos ramas de la onda (la que sube y la que baja): las cuentas de la rama que
+    baja se interpolan en las velocidades de la que sube. Devuelve velocidades y cuentas."""
+    vs, cs = v[subida], cuentas[subida]
+    vb, cb = v[~subida], cuentas[~subida]
+    os_, ob = np.argsort(vs), np.argsort(vb)
+    vs, cs, vb, cb = vs[os_], cs[os_], vb[ob], cb[ob]
+    dentro = (vs >= vb[0]) & (vs <= vb[-1])
+    return vs[dentro], cs[dentro] + np.interp(vs[dentro], vb, cb)
 
-
-# ---------------------------------------------------------------- 2. Descomponer
 
 def lorentziana(v, centro, anchura):
     """Lorentziana de altura 1 y anchura total a media altura 'anchura'."""
     m = anchura / 2
     return m * m / ((v - centro) ** 2 + m * m)
 
+
+def calibrar_alfa_fe(cuentas):
+    """
+    Calibración propia con un espectro de α-Fe por canal (onda triangular): en cada mitad se
+    ajusta el perfil completo del sextete (IS = 0, B = 33 T por definición) con la velocidad
+    como función del canal, v = a·i + b (+ c·(i − centro)² si mejora el BIC: no linealidad del
+    transductor). La primera mitad es la rama que sube, como en Recoil: el α-Fe es simétrico y
+    no permite saber el sentido. Devuelve la velocidad de cada canal y un dict con la calidad.
+    """
+    from scipy.optimize import least_squares
+    from scipy.signal import find_peaks
+
+    n = len(cuentas)
+    mitad = n // 2
+    velocidades, info = np.empty(n), {"anchura": [], "chi2": [], "cuadratica": [], "desviacion": []}
+    for inicio, fin, signo in ((0, mitad, 1), (mitad, n, -1)):
+        i = np.arange(inicio, fin, dtype=float)
+        c = np.asarray(cuentas[inicio:fin], dtype=float)
+        s = np.sqrt(np.maximum(c, 1))
+        centro = i.mean()
+        suave = np.convolve(c, np.ones(5) / 5, mode="same")
+        picos, prop = find_peaks(-suave[2:-2], prominence=4 * np.median(s) / np.sqrt(5))
+        picos = np.sort(picos[np.argsort(-prop["prominences"])][:6]) + 2
+        if len(picos) < 2:
+            raise ValueError("El espectro de calibración no tiene las líneas del α-Fe")
+
+        def modelo_cal(p, cuadratica):
+            base, a, b, anchura, prof, r23 = p[:6]
+            vel = a * i + b + (p[6] * (i - centro) ** 2 if cuadratica else 0.0)
+            rel = np.array([3.0, r23, 1.0, 1.0, r23, 3.0]) / 3.0
+            return base * (1 - prof * sum(r * lorentziana(vel, x, anchura) for x, r in zip(LINEAS_ALFA_FE, rel))), vel
+
+        def ajustar_cal(p0, cuadratica):
+            inf = [0, -np.inf, -np.inf, 0.05, 0, 0] + ([-np.inf] if cuadratica else [])
+            sup = [np.inf, np.inf, np.inf, 2.0, 1, 4] + ([np.inf] if cuadratica else [])
+            r = least_squares(lambda p: (modelo_cal(p, cuadratica)[0] - c) / s, p0, bounds=(inf, sup), x_scale="jac")
+            return r.x, float(np.sum(r.fun ** 2))
+
+        # Hipótesis: los mínimos de los extremos son las líneas 1-6, 2-5 o 3-4
+        mejor = None
+        ch_lo, ch_hi = inicio + picos[0], inicio + picos[-1]
+        for k in range(3):
+            v_lo, v_hi = (LINEAS_ALFA_FE[k], LINEAS_ALFA_FE[5 - k]) if signo > 0 else (LINEAS_ALFA_FE[5 - k], LINEAS_ALFA_FE[k])
+            a0 = (v_hi - v_lo) / (ch_hi - ch_lo)
+            b0 = v_lo - a0 * ch_lo
+            p0 = [np.percentile(c, 90), a0, b0, 0.3, 0.05, 2.0]
+            p, chi2 = ajustar_cal(p0, False)
+            if mejor is None or chi2 < mejor[1]:
+                mejor = (p, chi2, False)
+        p, chi2, _ = mejor
+        pq, chi2q = ajustar_cal(np.append(p, 0.0), True)
+        if chi2 - chi2q > MEJORA_BIC:
+            mejor = (pq, chi2q, True)
+        p, chi2, cuadratica = mejor
+        _, vel = modelo_cal(p, cuadratica)
+        velocidades[inicio:fin] = vel
+        info["anchura"].append(float(p[3]))
+        info["chi2"].append(chi2 / (len(c) - len(p)))
+        info["cuadratica"].append(cuadratica)
+        # Diferencia máxima entre la recta y la calibración final (efecto de la no linealidad)
+        info["desviacion"].append(float(np.max(np.abs(vel - (p[1] * i + p[2])))) if cuadratica else 0.0)
+    return velocidades, info
+
+
+def velocidades_triangulo(n, vmax, pico):
+    """Onda triangular ideal: v = vmax en el canal 'pico' y −vmax medio periodo después."""
+    i = np.arange(n)
+    d = np.abs((i - pico + n / 2) % n - n / 2)    # distancia circular al pico, en canales
+    return vmax * (1 - 4 * d / n), ((pico - i) % n) < n / 2
+
+
+def plegar_por_simetria(cuentas, vmax, pico=None):
+    """Con la velocidad máxima conocida: si no se da el canal del pico (punto de plegado), se busca
+    el que hace más parecidas las dos ramas. Devuelve velocidades, cuentas, pico y el χ² reducido
+    de la diferencia entre ramas (≈ 1 si el plegado es bueno)."""
+    n = len(cuentas)
+    cuentas = np.asarray(cuentas, dtype=float)
+
+    def diferencia(p):
+        v, subida = velocidades_triangulo(n, vmax, p)
+        vs, cs = v[subida], cuentas[subida]
+        vb, cb = v[~subida], cuentas[~subida]
+        ob = np.argsort(vb)
+        dentro = (vs > vb[ob][0]) & (vs < vb[ob][-1])
+        cb_i = np.interp(vs[dentro], vb[ob], cb[ob])
+        return float(np.mean((cs[dentro] - cb_i) ** 2 / (cs[dentro] + cb_i)))
+
+    if pico is None:
+        nominal = n / 2 - 0.5
+        rejilla = np.arange(nominal - 10, nominal + 10.001, 0.05)
+        pico = float(rejilla[np.argmin([diferencia(p) for p in rejilla])])
+    v, subida = velocidades_triangulo(n, vmax, pico)
+    vp, cp = plegar(cuentas, v, subida)
+    return vp, cp, pico, diferencia(pico)
+
+
+def preparar(ruta, calibracion=None):
+    """
+    Velocidades, intensidades, su incertidumbre y un dict con lo que se hizo. Con una sola
+    columna (cuentas por canal) hace falta una calibración:
+      ("alfa_fe", ruta)          espectro de α-Fe por canal medido con el mismo transductor
+      ("recoil", ruta)           archivo .cal de Recoil
+      ("vmax", vmax, pico|None)  velocidad máxima; pico None = punto de plegado libre
+    """
+    datos = leer_espectro(ruta)
+    info = {}
+    if datos.shape[1] == 1:
+        cuentas = datos[:, 0]
+        n = len(cuentas)
+        if calibracion is None:
+            raise ValueError("El espectro está por canal: hace falta una calibración de velocidad")
+        tipo = calibracion[0]
+        if tipo == "alfa_fe":
+            ref = leer_espectro(calibracion[1])
+            if ref.shape[1] != 1 or len(ref) != n:
+                raise ValueError(f"El espectro de α-Fe debe estar por canal y tener {n} canales como el de la muestra")
+            vel, info = calibrar_alfa_fe(ref[:, 0])
+            info["metodo"] = "alfa_fe"
+            v, y = plegar(cuentas, vel, np.arange(n) < n // 2)
+        elif tipo == "recoil":
+            vel = leer_calibracion_recoil(calibracion[1], n)
+            info["metodo"] = "recoil"
+            v, y = plegar(cuentas, vel, np.arange(n) < n // 2)
+        elif tipo == "vmax":
+            v, y, pico, dif = plegar_por_simetria(cuentas, calibracion[1], calibracion[2])
+            info = {"metodo": "vmax", "pico": pico, "pico_libre": calibracion[2] is None, "diferencia_ramas": dif}
+        else:
+            raise ValueError(f"Calibración desconocida: {tipo}")
+    else:
+        v, y = datos[:, 0], datos[:, 1]
+        orden = np.argsort(v)
+        v, y = v[orden], y[orden]
+        info["metodo"] = "velocidad"
+    # Cuentas: error de Poisson. Transmisión ya normalizada: ruido estimado de las diferencias
+    # entre puntos vecinos (la señal varía poco de un punto al siguiente)
+    if np.all(y > 100) and np.allclose(y, np.round(y)):
+        sigma = np.sqrt(y)
+    else:
+        sigma = np.full_like(y, 1.4826 * np.median(np.abs(np.diff(y) - np.median(np.diff(y)))) / np.sqrt(2))
+    return v, y, sigma, info
+
+
+# ---------------------------------------------------------------- 2. Descomponer
 
 def lineas(tipo, p):
     """Posiciones y profundidades relativas de las líneas de un componente."""
@@ -176,15 +334,71 @@ def modelo(v, x, tipos, fija=0.0):
     return base[0] * (1 + base[1] * v) * (1 - fija - sum((absorcion(v, t, c) for t, c in zip(tipos, comps)), np.zeros_like(v)))
 
 
-def ajustar(v, y, sigma, tipos, x0, fija=0.0):
+def limites_vector(tipos, opc):
+    inferior = [0.0, -LIMITE_PENDIENTE] + [opc.limites(t, n)[0] for t in tipos for n in PARAMETROS[t]]
+    superior = [np.inf, LIMITE_PENDIENTE] + [opc.limites(t, n)[1] for t in tipos for n in PARAMETROS[t]]
+    return np.array(inferior), np.array(superior)
+
+
+def libres_vector(tipos, opc):
+    """Qué parámetros se ajustan: todos salvo la pendiente si es un dato conocido."""
+    libres = np.ones(2 + sum(len(PARAMETROS[t]) for t in tipos), dtype=bool)
+    libres[1] = opc.pendiente is None
+    return libres
+
+
+def ajustar(v, y, sigma, tipos, x0, opc, fija=0.0):
     from scipy.optimize import least_squares
 
-    inferior = [0.0, -LIMITE_PENDIENTE] + [limites(t, n)[0] for t in tipos for n in PARAMETROS[t]]
-    superior = [np.inf, LIMITE_PENDIENTE] + [limites(t, n)[1] for t in tipos for n in PARAMETROS[t]]
-    x0 = np.clip(x0, np.array(inferior) + 1e-9, np.array(superior) - 1e-9)
-    r = least_squares(lambda x: (modelo(v, x, tipos, fija) - y) / sigma, x0,
-                      bounds=(inferior, superior), x_scale="jac")
-    return r.x, float(np.sum(r.fun ** 2))
+    inferior, superior = limites_vector(tipos, opc)
+    libres = libres_vector(tipos, opc)
+    x = np.clip(np.array(x0, dtype=float), inferior + 1e-9, superior - 1e-9)
+    if opc.pendiente is not None:
+        x[1] = opc.pendiente
+
+    def residuo(xl):
+        x[libres] = xl
+        return (modelo(v, x, tipos, fija) - y) / sigma
+
+    r = least_squares(residuo, x[libres], bounds=(inferior[libres], superior[libres]), x_scale="jac")
+    x[libres] = r.x
+    return x.copy(), float(np.sum(r.fun ** 2))
+
+
+def incertidumbres(v, y, sigma, m, opc):
+    """Desviación típica de cada parámetro (0 si es fijo) y de las fracciones de área, a partir de
+    la matriz de covarianza (JᵀJ)⁻¹ en la solución. Si el χ² reducido es mayor que 1 (el modelo
+    no describe del todo los datos) se escala por él, para no subestimar los errores."""
+    libres = np.flatnonzero(libres_vector(m.tipos, opc))
+    n = len(v)
+
+    def derivadas(f, x):
+        cols = []
+        for j in libres:
+            h = 1e-6 * max(abs(x[j]), 1e-3)
+            xp, xm = x.copy(), x.copy()
+            xp[j] += h
+            xm[j] -= h
+            cols.append((f(xp) - f(xm)) / (2 * h))
+        return np.array(cols).T
+
+    jac = derivadas(lambda x: modelo(v, x, m.tipos) / sigma, m.x)
+    cov = np.linalg.pinv(jac.T @ jac) * max(1.0, m.chi2 / max(n - len(libres), 1))
+    s = np.zeros_like(m.x)
+    s[libres] = np.sqrt(np.clip(np.diag(cov), 0, None))
+
+    def fracciones(x):
+        _, comps = desempaquetar(x, m.tipos)
+        a = np.array([area(t, c) for t, c in zip(m.tipos, comps)])
+        return a / a.sum() if a.sum() > 0 else a
+
+    m.sigma = s
+    m.fracciones = fracciones(m.x)
+    if m.tipos:
+        g = derivadas(fracciones, m.x)
+        m.sigma_fracciones = np.sqrt(np.clip(np.diag(g @ cov @ g.T), 0, None))
+    else:
+        m.sigma_fracciones = np.zeros(0)
 
 
 def minimos(v, residuo, sigma):
@@ -226,76 +440,92 @@ def candidatos(v, residuo_rel, sigma_rel):
     return salida
 
 
-def en_limite(tipo, p):
+def en_limite(tipo, p, opc):
     """Un componente con el IS, el QS o la anchura en el límite del intervalo físico no es real:
-    está imitando otra cosa (la línea base, ruido en el borde del espectro)."""
+    está imitando otra cosa (la línea base, ruido en el borde del espectro). La anchura mínima
+    dada por el usuario sí se puede alcanzar: es la del equipo."""
     for nombre in ("is", "qs", "anchura"):
         if nombre not in p:
             continue
-        a, b = limites(tipo, nombre)
+        a, b = opc.limites(tipo, nombre)
         margen = 1e-3 * (b - a)
-        if p[nombre] < a + margen or p[nombre] > b - margen:
+        if p[nombre] > b - margen or (p[nombre] < a + margen and not (nombre == "anchura" and opc.anchura_min)):
             return True
     return False
 
 
-def ampliar(v, y, sigma, tipos, x):
-    """Modelos con un componente más que (tipos, x): los FINALISTAS mejores, como (tipos, x, χ²)."""
-    residuo_rel = (y - modelo(v, x, tipos)) / x[0]
+def ampliar(v, y, sigma, m, opc):
+    """Modelos con un componente más que m: los FINALISTAS mejores."""
+    residuo_rel = (y - modelo(v, m.x, m.tipos)) / m.x[0]
     # Ajuste rápido: solo el componente nuevo (y la línea base), con los demás fijos
-    _, comps = desempaquetar(x, tipos)
-    fija = sum((absorcion(v, t, c) for t, c in zip(tipos, comps)), np.zeros_like(v))
+    _, comps = desempaquetar(m.x, m.tipos)
+    fija = sum((absorcion(v, t, c) for t, c in zip(m.tipos, comps)), np.zeros_like(v))
     rapidos = []
-    for tipo, p in candidatos(v, residuo_rel, sigma / x[0]):
-        x0 = np.concatenate([x[:2], [p[nombre] for nombre in PARAMETROS[tipo]]])
-        xa, chi2a = ajustar(v, y, sigma, [tipo], x0, fija)
+    for tipo, p in candidatos(v, residuo_rel, sigma / m.x[0]):
+        x0 = np.concatenate([m.x[:2], [p[nombre] for nombre in PARAMETROS[tipo]]])
+        xa, chi2a = ajustar(v, y, sigma, [tipo], x0, opc, fija)
         rapidos.append((chi2a, tipo, xa))
     rapidos.sort(key=lambda r: r[0])
     # Ajuste completo, todos los componentes a la vez, de los mejores
     hijos = []
     for _, tipo, xa in rapidos[:FINALISTAS]:
-        nuevos = tipos + [tipo]
-        xc, chi2c = ajustar(v, y, sigma, nuevos, np.concatenate([xa[:2], x[2:], xa[2:]]))
-        if not en_limite(tipo, desempaquetar(xc, nuevos)[1][-1]):
-            hijos.append((nuevos, xc, chi2c))
+        nuevos = m.tipos + [tipo]
+        xc, chi2c = ajustar(v, y, sigma, nuevos, np.concatenate([xa[:2], m.x[2:], xa[2:]]), opc)
+        if not en_limite(tipo, desempaquetar(xc, nuevos)[1][-1], opc):
+            hijos.append(Modelo(nuevos, xc, chi2c, chi2c + len(xc) * np.log(len(v))))
     return hijos
 
 
-def descomponer(v, y, sigma):
+def firma(m):
+    """Para reconocer descomposiciones equivalentes (mismos componentes, en otro orden)."""
+    _, comps = desempaquetar(m.x, m.tipos)
+    return tuple(sorted((t, round(float(c["is"]), 1), round(abs(float(c.get("qs", 0))), 1), round(float(c.get("campo", 0))))
+                        for t, c in zip(m.tipos, comps)))
+
+
+def descomponer(v, y, sigma, opc=None):
     """
     Búsqueda en haz: en cada paso se añade un componente a los HAZ mejores modelos del paso
     anterior y se conservan los HAZ mejores resultados. Añadir componentes de uno en uno y
     quedarse solo con el mejor falla cuando el primer componente mezcla líneas de dos fases
     (un sextete que usa las de un doblete); con varios caminos abiertos se recupera.
-    Se para cuando el BIC deja de mejorar o lo que queda es ruido. Devuelve tipos, parámetros y χ².
+    Se para cuando el BIC deja de mejorar o lo que queda es ruido.
+
+    Devuelve el mejor modelo y las alternativas: otras descomposiciones distintas cuyo BIC está
+    a menos de MEJORA_BIC del mejor (los datos no permiten decidir entre ellas).
     """
+    opc = opc or Opciones()
     n = len(v)
-    base0 = np.percentile(y, 90)
-    x = np.array([base0, 0.0])
-    chi2 = float(np.sum(((y - base0) / sigma) ** 2))
+    x = np.array([np.percentile(y, 90), opc.pendiente or 0.0])
+    x, chi2 = ajustar(v, y, sigma, [], x, opc)
+    mejor = Modelo([], x, chi2, chi2 + len(x) * np.log(n))
+    todos = [mejor]
 
-    def bic(modelo_):
-        return modelo_[2] + len(modelo_[1]) * np.log(n)
-
-    def es_ruido(modelo_):
+    def es_ruido(m):
         # χ² reducido dentro de 3 desviaciones de 1: no hay más componentes que buscar
-        libres = n - len(modelo_[1])
-        return modelo_[2] / libres < 1 + 3 * np.sqrt(2 / libres)
+        libres = n - len(m.x)
+        return m.chi2 / libres < 1 + 3 * np.sqrt(2 / libres)
 
-    mejor = ([], x, chi2)
     haz = [mejor]
     for _ in range(MAX_COMPONENTES):
         if es_ruido(mejor):
             break
-        hijos = [h for m in haz for h in ampliar(v, y, sigma, m[0], m[1])]
+        hijos = [h for m in haz for h in ampliar(v, y, sigma, m, opc)]
         if not hijos:
             break
-        hijos.sort(key=bic)
-        if bic(mejor) - bic(hijos[0]) < MEJORA_BIC:
+        todos += hijos
+        hijos.sort(key=lambda m: m.bic)
+        if mejor.bic - hijos[0].bic < MEJORA_BIC:
             break
         mejor = hijos[0]
         haz = hijos[:HAZ]
-    return mejor
+
+    alternativas, vistas = [], {firma(mejor)}
+    for m in sorted(todos, key=lambda m: m.bic):
+        if m.tipos and abs(m.bic - mejor.bic) < MEJORA_BIC and firma(m) not in vistas:
+            vistas.add(firma(m))
+            alternativas.append(m)
+    return mejor, alternativas[:MAX_ALTERNATIVAS]
 
 
 # ---------------------------------------------------------------- 3. Verificar
@@ -333,52 +563,58 @@ def leer_huellas(rutas):
     return materiales
 
 
-def distancia(tipo, p, tipo_sitio, sitio):
-    """Distancia normalizada por las tolerancias, o None si no son compatibles. Un singlete y un
-    doblete poco desdoblado se confunden: se comparan como dobletes (el singlete con QS = 0)."""
-    def como_doblete(t, q):
-        return abs(q.get("qs", 0.0)) if t in ("singlete", "doblete") else None
+def comparar(tipo, p, s, tipo_sitio, sitio):
+    """Probabilidad de que el componente (parámetros p, incertidumbres s) sea ese sitio de la
+    huella: prueba χ² con las diferencias divididas por la incertidumbre combinada del ajuste y
+    de la huella. None si no son compatibles. Un singlete y un doblete poco desdoblado se
+    confunden: se comparan como dobletes (el singlete con QS = 0 ± SIGMA_QS_SINGLETE)."""
+    from scipy.stats import chi2
 
     if (tipo == "sextete") != (tipo_sitio == "sextete"):
         return None
-    d = [(p["is"] - sitio["is"]) / TOL_IS]
+
+    def z(valor, sigma_ajuste, referencia, nombre):
+        return (valor - referencia) / np.hypot(sigma_ajuste, SIGMA_HUELLA[nombre])
+
+    d = [z(p["is"], s["is"], sitio["is"], "is")]
     if tipo == "sextete":
-        d += [(p["qs"] - sitio["qs"]) / TOL_QS, (p["campo"] - sitio["campo"]) / TOL_CAMPO]
+        d += [z(p["qs"], s["qs"], sitio["qs"], "qs"), z(p["campo"], s["campo"], sitio["campo"], "campo")]
+    elif tipo == "singlete" and tipo_sitio == "singlete":
+        pass   # los dos sin QS: solo el IS dice algo
     else:
-        d.append((como_doblete(tipo, p) - como_doblete(tipo_sitio, sitio)) / TOL_QS)
-    return None if max(abs(x) for x in d) > 1 else float(np.sqrt(np.mean(np.square(d))))
+        qs, sqs = (abs(p["qs"]), s["qs"]) if tipo == "doblete" else (0.0, SIGMA_QS_SINGLETE)
+        qs_ref = abs(sitio.get("qs", 0.0))
+        sqs_ref = SIGMA_QS_SINGLETE if tipo_sitio == "singlete" else 0.0
+        d.append((qs - qs_ref) / np.sqrt(sqs ** 2 + sqs_ref ** 2 + SIGMA_HUELLA["qs"] ** 2))
+    prob = float(chi2.sf(float(np.sum(np.square(d))), len(d)))
+    return prob if prob >= PROBABILIDAD_MINIMA else None
 
 
-def verificar(tipos, comps, materiales, isotopo="Fe57"):
-    """Material y sitio de cada componente (o None) y el veredicto: 'si' si todo componente con
-    área apreciable se explica por materiales de los que aparecen todos sus sitios, 'parcial' si
-    solo algunos, 'no' si ninguno."""
-    materiales = [m for m in materiales if m["isotopo"] == isotopo]
-    areas = np.array([area(t, c) for t, c in zip(tipos, comps)])
-    fracciones = areas / areas.sum() if areas.sum() > 0 else areas
-
+def asignar(tipos, comps, sigmas, fracciones, materiales):
+    """Material y sitio de cada componente y el veredicto: 'si' si todo componente con área
+    apreciable se explica por materiales de los que aparecen todos sus sitios, 'parcial' si solo
+    algunos, 'no' si ninguno. También una puntuación para comparar asignaciones."""
     # Para cada material, la mejor asignación de sus sitios a componentes distintos (voraz)
-    asignacion = {}   # índice de componente → (material, sitio, distancia)
     completos = []
     for m in materiales:
-        usados, total = {}, 0.0
+        usados = {}
         for k, (tipo_sitio, sitio) in enumerate(m["sitios"]):
-            opciones = [(distancia(t, c, tipo_sitio, sitio), i) for i, (t, c) in enumerate(zip(tipos, comps))
-                        if i not in usados]
-            opciones = [(d, i) for d, i in opciones if d is not None]
+            opciones = [(comparar(t, c, s, tipo_sitio, sitio), i)
+                        for i, (t, c, s) in enumerate(zip(tipos, comps, sigmas)) if i not in usados]
+            opciones = [(p, i) for p, i in opciones if p is not None]
             if not opciones:
                 break
-            d, i = min(opciones)
-            usados[i] = (k, d)
-            total += d
+            p, i = max(opciones)
+            usados[i] = (k, p)
         else:
-            completos.append((total / len(m["sitios"]), m, usados))
+            completos.append((np.mean([np.log(p) for _, p in usados.values()]), m, usados))
     # Los materiales que mejor encajan eligen primero
-    for _, m, usados in sorted(completos, key=lambda c: c[0]):
+    asignacion = {}   # índice de componente → (material, sitio, probabilidad, material_nexus)
+    for _, m, usados in sorted(completos, key=lambda c: -c[0]):
         if any(i in asignacion for i in usados):
             continue
-        for i, (k, d) in usados.items():
-            asignacion[i] = (m["nombre"], k + 1, d, m["nexus"])
+        for i, (k, p) in usados.items():
+            asignacion[i] = (m["nombre"], k + 1, p, m["nexus"])
 
     importantes = [i for i in range(len(tipos)) if fracciones[i] >= AREA_MINIMA]
     explicados = [i for i in importantes if i in asignacion]
@@ -388,45 +624,118 @@ def verificar(tipos, comps, materiales, isotopo="Fe57"):
         veredicto = "parcial"
     else:
         veredicto = "no"
-    return veredicto, fracciones, asignacion
+    puntuacion = (len(explicados), sum(np.log(asignacion[i][2]) for i in explicados))
+    return veredicto, asignacion, puntuacion
+
+
+def verificar(m, materiales, opc, isotopo="Fe57"):
+    """Compara el modelo con la biblioteca. Con la referencia del IS libre, se busca el
+    desplazamiento común de todos los IS que mejor explica el espectro."""
+    materiales = [mat for mat in materiales if mat["isotopo"] == isotopo]
+    _, comps = desempaquetar(m.x, m.tipos)
+    _, sig = desempaquetar(m.sigma, m.tipos)
+
+    def con_referencia(delta):
+        return [dict(c, **{"is": c["is"] + delta}) for c in comps]
+
+    if opc.referencia_is is not None:
+        m.referencia = opc.referencia_is
+    else:
+        rejilla = np.arange(-LIMITE_REFERENCIA, LIMITE_REFERENCIA + 1e-9, 0.005)
+        puntuaciones = [asignar(m.tipos, con_referencia(d), sig, m.fracciones, materiales)[2] for d in rejilla]
+        mejor = max(range(len(rejilla)), key=lambda k: (puntuaciones[k], -abs(rejilla[k])))
+        m.referencia = float(rejilla[mejor])
+    m.veredicto, m.asignacion, _ = asignar(m.tipos, con_referencia(m.referencia), sig, m.fracciones, materiales)
 
 
 # ---------------------------------------------------------------- Comando
+
+def opciones_desde_args(args):
+    return Opciones(anchura_min=args.anchura_min, pendiente=args.pendiente,
+                    referencia_is=None if args.referencia_is_libre else args.referencia_is)
+
+
+def calibracion_desde_args(args):
+    if args.calibracion_alfa_fe:
+        return ("alfa_fe", args.calibracion_alfa_fe)
+    if args.calibracion:
+        return ("recoil", args.calibracion)
+    if args.velocidad_max is not None:
+        return ("vmax", args.velocidad_max, args.plegado)
+    return None
+
 
 def comando_verificar(args):
     import time
 
     inicio = time.perf_counter()
-    v, y, sigma = preparar(args.archivo, args.calibracion)
-    tipos, x, chi2 = descomponer(v, y, sigma)
-    base, comps = desempaquetar(x, tipos)
+    opc = opciones_desde_args(args)
+    calibracion = calibracion_desde_args(args)
+    # Con una calibración de α-Fe la referencia del IS es el α-Fe: no hay nada que ajustar
+    if calibracion and calibracion[0] in ("alfa_fe", "recoil"):
+        opc.referencia_is = 0.0
+    v, y, sigma, info = preparar(args.archivo, calibracion)
+    mejor, alternativas = descomponer(v, y, sigma, opc)
     materiales = leer_huellas(args.huellas)
-    veredicto, fracciones, asignacion = verificar(tipos, comps, materiales, args.isotopo)
+    modelos = [mejor] + alternativas
+    for m in modelos:
+        incertidumbres(v, y, sigma, m, opc)
+        verificar(m, materiales, opc, args.isotopo)
 
-    # Tabla: velocidad, datos y ajuste normalizados por la línea base, y la transmisión de cada componente
-    # Normalizar por la línea base (con su pendiente): fuera de las líneas, transmisión 1
-    fondo = base[0] * (1 + base[1] * v)
-    columnas = [v, y / fondo, modelo(v, x, tipos) / fondo]
-    columnas += [1 - absorcion(v, t, c) for t, c in zip(tipos, comps)]
-    nombres = ["velocidad", "datos", "ajuste"] + [f"componente{i + 1}" for i in range(len(tipos))]
+    # Tabla: velocidad y, por modelo, los datos y el ajuste normalizados por su línea base y la
+    # transmisión de cada componente
+    columnas, nombres = [v], ["velocidad"]
+    for k, m in enumerate(modelos, start=1):
+        base, comps = desempaquetar(m.x, m.tipos)
+        fondo = base[0] * (1 + base[1] * v)
+        columnas += [y / fondo, modelo(v, m.x, m.tipos) / fondo]
+        columnas += [1 - absorcion(v, t, c) for t, c in zip(m.tipos, comps)]
+        nombres += [f"datos{k}", f"ajuste{k}"] + [f"m{k}c{i + 1}" for i in range(len(m.tipos))]
     np.savetxt(args.salida_datos, np.column_stack(columnas), fmt="%.8g", header=" ".join(nombres), comments="")
 
-    libres = len(v) - len(x)
-    rango = (float(v.min()), float(v.max()))
+    avisos = []
+    if opc.referencia_is is None and len(mejor.tipos) == 1:
+        avisos.append("Con un solo componente y la referencia del IS libre, el IS no sirve para distinguir materiales.")
+    if info.get("metodo") == "recoil":
+        avisos.append("La calibración de Recoil se aplica sin su corrección por spline: "
+                      "con el espectro de α-Fe la calibración es más precisa.")
+    if info.get("metodo") == "vmax" and info["diferencia_ramas"] > 1.5:
+        avisos.append(f"Las dos mitades del espectro no coinciden bien al plegar (χ² {info['diferencia_ramas']:.2f}): "
+                      "revise la velocidad máxima o el punto de plegado.")
+
+    def fmt(valor, sigma_, decimales):
+        return f"{valor:.{decimales}f};{sigma_:.{decimales}f}"
+
     with open(args.salida_informe, "w", encoding="utf-8") as f:
-        f.write(f"veredicto={veredicto}\n")
-        f.write(f"chi2_reducido={chi2 / max(libres, 1):.4g}\n")
+        f.write(f"veredicto={mejor.veredicto}\n")
         f.write(f"puntos={len(v)}\n")
-        f.write(f"velocidad_min={rango[0]:.4f}\nvelocidad_max={rango[1]:.4f}\n")
+        f.write(f"velocidad_min={v.min():.4f}\nvelocidad_max={v.max():.4f}\n")
         f.write(f"materiales={len([m for m in materiales if m['isotopo'] == args.isotopo])}\n")
-        # componente=tipo;IS;QS;B;anchura;fracción;material;sitio;material_nexus (vacíos si no aplica)
-        for i, (t, c) in enumerate(zip(tipos, comps)):
-            qs = f"{c['qs']:.4f}" if "qs" in c else ""
-            if t == "doblete":
-                qs = f"{abs(c['qs']):.4f}"
-            campo = f"{c['campo']:.3f}" if "campo" in c else ""
-            m = asignacion.get(i)
-            material = f"{m[0]};{m[1]};{m[3]}" if m else ";;"
-            f.write(f"componente={t};{c['is']:.4f};{qs};{campo};{c['anchura']:.4f};{fracciones[i]:.4f};{material}\n")
-    print(f"Verificación: {veredicto}, {len(tipos)} componente(s), "
-          f"{time.perf_counter() - inicio:.2f} s")
+        f.write(f"calibracion={info['metodo']}\n")
+        if info["metodo"] == "alfa_fe":
+            f.write(f"calibracion_anchura={np.mean(info['anchura']):.4f}\n")
+            f.write(f"calibracion_chi2={max(info['chi2']):.3f}\n")
+            f.write(f"calibracion_no_lineal={max(info['desviacion']):.4f}\n")
+        if info["metodo"] == "vmax":
+            f.write(f"plegado={info['pico']:.2f};{'libre' if info['pico_libre'] else 'fijo'}\n")
+        f.write(f"referencia_is={mejor.referencia:.4f};{'libre' if opc.referencia_is is None else 'fija'}\n")
+        f.write(f"pendiente={mejor.x[1]:.5f};{'libre' if opc.pendiente is None else 'fija'}\n")
+        for a in avisos:
+            f.write(f"aviso={a}\n")
+        # modelo=k;BIC respecto al mejor;χ² reducido;veredicto;referencia del IS
+        # componente=k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;material;sitio;material_nexus;probabilidad
+        # (el IS ya con la referencia aplicada; vacíos si no aplica)
+        for k, m in enumerate(modelos, start=1):
+            f.write(f"modelo={k};{m.bic - mejor.bic:.2f};{m.chi2 / max(len(v) - len(m.x), 1):.4f};"
+                    f"{m.veredicto};{m.referencia:.4f}\n")
+            _, comps = desempaquetar(m.x, m.tipos)
+            _, sig = desempaquetar(m.sigma, m.tipos)
+            for i, (t, c, s) in enumerate(zip(m.tipos, comps, sig)):
+                qs = fmt(abs(c["qs"]) if t == "doblete" else c["qs"], s["qs"], 4) if "qs" in c else ";"
+                campo = fmt(c["campo"], s["campo"], 3) if "campo" in c else ";"
+                a = m.asignacion.get(i)
+                material = f"{a[0]};{a[1]};{a[3]};{a[2]:.4f}" if a else ";;;"
+                f.write(f"componente={k};{t};{fmt(c['is'] + m.referencia, s['is'], 4)};{qs};{campo};"
+                        f"{fmt(c['anchura'], s['anchura'], 4)};{fmt(m.fracciones[i], m.sigma_fracciones[i], 4)};{material}\n")
+    print(f"Verificación: {mejor.veredicto}, {len(mejor.tipos)} componente(s), "
+          f"{len(alternativas)} alternativa(s), {time.perf_counter() - inicio:.2f} s")

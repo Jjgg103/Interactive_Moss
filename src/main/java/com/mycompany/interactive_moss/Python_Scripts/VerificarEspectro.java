@@ -7,14 +7,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Verificación de un espectro experimental con "moss_engine verificar": el motor lo descompone
- * en singletes, dobletes y sextetes (ajuste analítico, sin Nexus) y compara sus parámetros
- * hiperfinos con las huellas de los materiales (HuellasMateriales.txt, de la aplicación, y
- * HuellasUsuario.txt, las que añade el usuario en la carpeta de trabajo).
+ * en singletes, dobletes y sextetes (ajuste analítico, sin Nexus), calcula la incertidumbre de
+ * cada parámetro y los compara estadísticamente con las huellas de los materiales
+ * (HuellasMateriales.txt, de la aplicación, y HuellasUsuario.txt, las que añade el usuario en
+ * la carpeta de trabajo). Si los datos no permiten decidir entre varias descomposiciones,
+ * devuelve también las alternativas.
  */
 public final class VerificarEspectro {
     public static final String ISOTOPO = "Fe57";   // por ahora, solo Fe57
@@ -22,11 +27,15 @@ public final class VerificarEspectro {
     private static final String HUELLAS_USUARIO = "HuellasUsuario.txt";
 
     /**
-     * Un componente del ajuste. qs es el desdoblamiento del doblete o el 2ε del sextete; qs y campo
-     * son NaN si no aplican. material y materialNexus son null si no coincide con ninguna huella.
+     * Un componente del ajuste, con su desviación típica (s...). qs es el desdoblamiento del
+     * doblete o el 2ε del sextete; qs y campo son NaN si no aplican. El IS ya está respecto al
+     * α-Fe. material y materialNexus son null si no coincide con ninguna huella; probabilidad
+     * es la de la prueba χ² de la coincidencia.
      */
-    public record Componente(String tipo, double isomerShift, double qs, double campo, double anchura,
-                             double fraccion, String material, int sitio, String materialNexus) {
+    public record Componente(String tipo, double isomerShift, double sIsomerShift, double qs, double sQs,
+                             double campo, double sCampo, double anchura, double sAnchura,
+                             double fraccion, double sFraccion,
+                             String material, int sitio, String materialNexus, double probabilidad) {
         /** El sitio en el formato de las huellas: "singlete IS", "doblete IS QS" o "sextete IS 2ε B". */
         public String huella() {
             return switch (tipo) {
@@ -38,29 +47,36 @@ public final class VerificarEspectro {
     }
 
     /**
-     * veredicto: "si" (todo se explica con materiales de la biblioteca), "parcial" o "no".
-     * datos y ajuste están normalizados por la línea base; componentes[i] es la transmisión del componente i.
+     * Una descomposición. deltaBic: BIC respecto a la mejor (0 en la mejor). datos y ajuste están
+     * normalizados por su línea base; curvas[i] es la transmisión del componente i.
      */
-    public record Resultado(String veredicto, double chi2Reducido, int numMateriales,
-                            double[] velocidades, double[] datos, double[] ajuste, double[][] curvas,
-                            List<Componente> componentes) {}
+    public record Modelo(double deltaBic, double chi2Reducido, String veredicto, double referenciaIs,
+                         double[] datos, double[] ajuste, double[][] curvas, List<Componente> componentes) {}
+
+    /**
+     * modelos.get(0) es la mejor descomposición; las demás, alternativas casi igual de buenas.
+     * info: lo que se hizo con los datos experimentales (calibracion, plegado, referencia_is...).
+     */
+    public record Resultado(int numMateriales, double[] velocidades, List<Modelo> modelos,
+                            Map<String, String> info, List<String> avisos) {
+        public Modelo mejor() { return modelos.get(0); }
+    }
 
     private VerificarEspectro() {}
 
     /**
-     * Bloquea hasta que termina el motor: llamar fuera del EDT. calibracion: .cal de Recoil para
-     * un espectro por canal, o null. nombre: base de los archivos de intercambio en la carpeta de trabajo.
+     * Bloquea hasta que termina el motor: llamar fuera del EDT. datosExperimentales: argumentos
+     * del motor con la calibración y los datos conocidos (ver PanelDatosExperimentales).
+     * nombre: base de los archivos de intercambio en la carpeta de trabajo.
      */
-    public static Resultado verificar(File archivo, File calibracion, String nombre)
+    public static Resultado verificar(File archivo, List<String> datosExperimentales, String nombre)
             throws IOException, InterruptedException {
         Path datos = Configuracion.archivoTrabajo(nombre + ".txt");
         Path informe = Configuracion.archivoTrabajo(nombre + "_informe.txt");
         List<String> comando = Configuracion.comandoMotor();
         comando.addAll(List.of("verificar", "--archivo", archivo.getAbsolutePath(), "--isotopo", ISOTOPO,
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
-        if (calibracion != null) {
-            comando.addAll(List.of("--calibracion", calibracion.getAbsolutePath()));
-        }
+        comando.addAll(datosExperimentales);
         comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
         EjecutarPython.ejecutar(comando);
         return leer(datos, informe);
@@ -88,47 +104,63 @@ public final class VerificarEspectro {
     }
 
     private static Resultado leer(Path archivoDatos, Path archivoInforme) throws IOException {
-        String veredicto = "no";
-        double chi2 = Double.NaN;
         int materiales = 0;
-        List<Componente> componentes = new ArrayList<>();
+        Map<String, String> info = new LinkedHashMap<>();
+        List<String> avisos = new ArrayList<>();
+        List<String[]> modelos = new ArrayList<>();
+        Map<Integer, List<Componente>> componentes = new HashMap<>();
         for (String linea : Files.readAllLines(archivoInforme, StandardCharsets.UTF_8)) {
             int igual = linea.indexOf('=');
             if (igual < 0) continue;
             String clave = linea.substring(0, igual), valor = linea.substring(igual + 1);
             switch (clave) {
-                case "veredicto" -> veredicto = valor;
-                case "chi2_reducido" -> chi2 = Double.parseDouble(valor);
                 case "materiales" -> materiales = Integer.parseInt(valor);
-                case "componente" -> componentes.add(componente(valor));
-                default -> { }
+                case "aviso" -> avisos.add(valor);
+                case "modelo" -> modelos.add(valor.split(";", -1));
+                case "componente" -> {
+                    String[] c = valor.split(";", -1);
+                    componentes.computeIfAbsent(Integer.parseInt(c[0]), k -> new ArrayList<>()).add(componente(c));
+                }
+                default -> info.put(clave, valor);
             }
         }
 
-        // Columnas: velocidad, datos, ajuste y una por componente (con una línea de cabecera)
+        // Columnas: velocidad y, por modelo k, datosk, ajustek y mkcN (con una línea de cabecera)
         List<String> lineas = Files.readAllLines(archivoDatos, StandardCharsets.UTF_8);
-        int n = lineas.size() - 1, columnas = 3 + componentes.size();
-        double[][] tabla = new double[columnas][n];
+        String[] cabecera = lineas.get(0).trim().split("\\s+");
+        int n = lineas.size() - 1;
+        double[][] tabla = new double[cabecera.length][n];
         for (int i = 0; i < n; i++) {
             String[] partes = lineas.get(i + 1).trim().split("\\s+");
-            if (partes.length != columnas) {
+            if (partes.length != cabecera.length) {
                 throw new IOException("Línea " + (i + 2) + " de " + archivoDatos + ": " + partes.length
-                        + " columnas en lugar de " + columnas);
+                        + " columnas en lugar de " + cabecera.length);
             }
-            for (int j = 0; j < columnas; j++) tabla[j][i] = Double.parseDouble(partes[j]);
+            for (int j = 0; j < cabecera.length; j++) tabla[j][i] = Double.parseDouble(partes[j]);
         }
-        double[][] curvas = new double[componentes.size()][];
-        for (int k = 0; k < curvas.length; k++) curvas[k] = tabla[3 + k];
-        return new Resultado(veredicto, chi2, materiales, tabla[0], tabla[1], tabla[2], curvas, componentes);
+        Map<String, double[]> columnas = new HashMap<>();
+        for (int j = 0; j < cabecera.length; j++) columnas.put(cabecera[j], tabla[j]);
+
+        List<Modelo> lista = new ArrayList<>();
+        for (String[] m : modelos) {
+            int k = Integer.parseInt(m[0]);
+            List<Componente> comps = componentes.getOrDefault(k, List.of());
+            double[][] curvas = new double[comps.size()][];
+            for (int i = 0; i < curvas.length; i++) curvas[i] = columnas.get("m" + k + "c" + (i + 1));
+            lista.add(new Modelo(Double.parseDouble(m[1]), Double.parseDouble(m[2]), m[3], Double.parseDouble(m[4]),
+                    columnas.get("datos" + k), columnas.get("ajuste" + k), curvas, comps));
+        }
+        if (lista.isEmpty()) throw new IOException("El motor no devolvió ninguna descomposición");
+        return new Resultado(materiales, columnas.get("velocidad"), lista, info, avisos);
     }
 
-    // tipo;IS;QS;B;anchura;fracción;material;sitio;material_nexus (vacíos si no aplica)
-    private static Componente componente(String texto) {
-        String[] c = texto.split(";", -1);
-        boolean coincide = c.length > 8 && !c[6].isEmpty();
-        return new Componente(c[0], Double.parseDouble(c[1]), numero(c[2]), numero(c[3]),
-                Double.parseDouble(c[4]), Double.parseDouble(c[5]),
-                coincide ? c[6] : null, coincide ? Integer.parseInt(c[7]) : 0, coincide ? c[8] : null);
+    // k;tipo;IS;σ;QS;σ;B;σ;anchura;σ;fracción;σ;material;sitio;material_nexus;probabilidad
+    private static Componente componente(String[] c) {
+        boolean coincide = !c[12].isEmpty();
+        return new Componente(c[1], numero(c[2]), numero(c[3]), numero(c[4]), numero(c[5]), numero(c[6]), numero(c[7]),
+                numero(c[8]), numero(c[9]), numero(c[10]), numero(c[11]),
+                coincide ? c[12] : null, coincide ? Integer.parseInt(c[13]) : 0, coincide ? c[14] : null,
+                coincide ? numero(c[15]) : Double.NaN);
     }
 
     private static double numero(String s) {

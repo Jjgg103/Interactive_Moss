@@ -20,7 +20,8 @@ public class GraficoAjuste extends JPanel {
     private static final int IZQ = 75, DER = 20, ARR = 20, ABA = 50;
     private static final Color COLOR_DATOS = new Color(120, 120, 120);
 
-    private VerificarEspectro.Resultado resultado;
+    private double[] velocidades;
+    private VerificarEspectro.Modelo modelo;
 
     public GraficoAjuste() {
         setBackground(Color.WHITE);
@@ -28,8 +29,9 @@ public class GraficoAjuste extends JPanel {
         setMinimumSize(new Dimension(300, 150));
     }
 
-    public void setResultado(VerificarEspectro.Resultado r) {
-        resultado = r;
+    public void setModelo(double[] velocidades, VerificarEspectro.Modelo modelo) {
+        this.velocidades = velocidades;
+        this.modelo = modelo;
         repaint();
     }
 
@@ -41,15 +43,15 @@ public class GraficoAjuste extends JPanel {
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        if (resultado == null || resultado.velocidades().length < 2) return;
+        if (modelo == null || velocidades.length < 2) return;
         Graphics2D g2 = (Graphics2D) g;
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        double[] v = resultado.velocidades();
+        double[] v = velocidades;
         double xMin = v[0], xMax = v[v.length - 1];
         double yMin = Double.POSITIVE_INFINITY, yMax = Double.NEGATIVE_INFINITY;
-        for (double y : resultado.datos()) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
-        for (double y : resultado.ajuste()) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
+        for (double y : modelo.datos()) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
+        for (double y : modelo.ajuste()) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
         double margen = (yMax - yMin) * 0.05;
         yMin -= margen;
         yMax += margen;
@@ -91,19 +93,19 @@ public class GraficoAjuste extends JPanel {
         // Datos
         g2.setColor(COLOR_DATOS);
         for (int i = 0; i < v.length; i++) {
-            int x = (int) Math.round(px.applyAsDouble(v[i])), y = (int) Math.round(py.applyAsDouble(resultado.datos()[i]));
+            int x = (int) Math.round(px.applyAsDouble(v[i])), y = (int) Math.round(py.applyAsDouble(modelo.datos()[i]));
             g2.fillOval(x - 2, y - 2, 4, 4);
         }
         // Componentes (discontinuos) y ajuste total encima
         Stroke discontinuo = new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[] {6f, 4f}, 0f);
-        for (int k = 0; k < resultado.curvas().length; k++) {
+        for (int k = 0; k < modelo.curvas().length; k++) {
             g2.setColor(colorComponente(k));
             g2.setStroke(discontinuo);
-            g2.draw(curva(v, resultado.curvas()[k], px, py));
+            g2.draw(curva(v, modelo.curvas()[k], px, py));
         }
         g2.setColor(Color.BLACK);
         g2.setStroke(new BasicStroke(1.8f));
-        g2.draw(curva(v, resultado.ajuste(), px, py));
+        g2.draw(curva(v, modelo.ajuste(), px, py));
     }
 
     private static Path2D curva(double[] x, double[] y, java.util.function.DoubleUnaryOperator px,

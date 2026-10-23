@@ -333,7 +333,17 @@ def main():
 
     p = sub.add_parser("verificar", help="Verificar si un espectro experimental coincide con materiales conocidos")
     p.add_argument("--archivo", required=True, help="Espectro: velocidad e intensidad, o cuentas por canal")
-    p.add_argument("--calibracion", help="Calibración de Recoil (.cal) para un espectro por canal")
+    # Calibración de un espectro por canal (una de las tres)
+    p.add_argument("--calibracion-alfa-fe", help="Espectro de α-Fe por canal medido con el mismo transductor")
+    p.add_argument("--calibracion", help="Calibración de Recoil (.cal)")
+    p.add_argument("--velocidad-max", type=float, help="Velocidad máxima del transductor (mm/s), onda triangular")
+    p.add_argument("--plegado", type=float, help="Canal de la velocidad máxima (desde 0); sin él se busca por simetría")
+    # Datos experimentales: sin el argumento, libres (se ajustan)
+    p.add_argument("--referencia-is", type=float, default=0.0,
+                   help="mm/s que se suman al IS para tenerlo respecto al α-Fe (p. ej. 0.114 con fuente en Rh)")
+    p.add_argument("--referencia-is-libre", action="store_true", help="Ajustar la referencia del IS con la biblioteca")
+    p.add_argument("--anchura-min", type=float, help="Anchura mínima de las líneas (mm/s)")
+    p.add_argument("--pendiente", type=float, help="Pendiente de la línea base fija (por mm/s)")
     p.add_argument("--huellas", nargs="+", required=True, help="Archivos con las huellas de los materiales")
     p.add_argument("--isotopo", default="Fe57")
     p.add_argument("--salida-datos", default="Verificacion.txt")
