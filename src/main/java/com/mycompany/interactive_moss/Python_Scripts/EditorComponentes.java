@@ -76,6 +76,19 @@ public class EditorComponentes extends JPanel {
         }
 
         String base() { return tipo.replace("_dist", ""); }
+
+        /** Forma actual según los valores, que puede no ser la del ajuste: con campo, sextete; con QS, doblete. */
+        String forma() {
+            return v[CAMPO] > 0.05 ? "sextete" : Math.abs(v[QS]) > 0.005 ? "doblete" : "singlete";
+        }
+
+        /**
+         * El gradiente va con el campo (θ = β, y el QS de Nexus es 2ε) si hay campo, salvo en los
+         * dobletes del ajuste, cuyo gradiente es del cristal (su β sale de A+/A−).
+         */
+        boolean gradienteConCampo() {
+            return v[CAMPO] > 0.05 && !base().equals("doblete");
+        }
     }
 
     private record Peticion(int generacion, List<double[]> valores) {}
@@ -107,6 +120,7 @@ public class EditorComponentes extends JPanel {
     private final JPanel contenido = new JPanel();
     private final JComboBox<String> comboComp = new JComboBox<>();
     private final JLabel lblFase = new JLabel();
+    private final JLabel lblForma = new JLabel(" ");
     private final JRadioButton radioNexus = new JRadioButton("Mod Nexus", true);
     private final JRadioButton radioFisico = new JRadioButton("Mod Physic");
     private final Fila filaIs = new Fila("IS", "mm/s", "%.3f", "is");
@@ -175,6 +189,7 @@ public class EditorComponentes extends JPanel {
         });
         izquierda(contenido, comboComp);
         izquierda(contenido, lblFase);
+        izquierda(contenido, lblForma);
         ButtonGroup modos = new ButtonGroup();
         modos.add(radioNexus);
         modos.add(radioFisico);
@@ -548,7 +563,7 @@ public class EditorComponentes extends JPanel {
         double theta = orientado ? anguloCampo : iso ? 0.0 : FisicaMossbauer.anguloSextete(c.razonSextete);
         c.v[THETA] = theta;
         // En el sextete el gradiente va con el campo (el QS de Nexus es 2ε); en el doblete, según A+/A-
-        c.v[BETA] = iso ? 0.0 : c.base().equals("sextete") ? theta : FisicaMossbauer.anguloDoblete(c.razonDoblete);
+        c.v[BETA] = iso ? 0.0 : c.gradienteConCampo() ? theta : FisicaMossbauer.anguloDoblete(c.razonDoblete);
         c.v[ISO] = iso ? 1.0 : 0.0;
     }
 
@@ -588,6 +603,7 @@ public class EditorComponentes extends JPanel {
         if (modoFisico) {
             for (Comp k : comps) aplicarFisicos(k);
         }
+        mostrarForma(c);
         mostrarResultadoFisico(c);
         programarCalculo();
     }
@@ -601,10 +617,14 @@ public class EditorComponentes extends JPanel {
         filaEns.alCambiar = x -> cambio(() -> actual().v[ENS] = x);
         filaSigma.alCambiar = x -> cambio(() -> actual().v[SIGMA] = Math.max(0, x));
         filaEspesor.alCambiar = x -> cambio(() -> actual().v[ESPESOR] = Math.max(0.1, x));
-        filaCampo.alCambiar = x -> cambio(() -> actual().v[CAMPO] = Math.max(0, x));
+        filaCampo.alCambiar = x -> cambio(() -> {
+            Comp c = actual();
+            c.v[CAMPO] = Math.max(0, x);
+            if (c.gradienteConCampo()) c.v[BETA] = c.v[THETA];
+        });
         filaTheta.alCambiar = x -> cambio(() -> {
             actual().v[THETA] = x;
-            if (actual().base().equals("sextete")) actual().v[BETA] = x;
+            if (actual().gradienteConCampo()) actual().v[BETA] = x;
         });
         filaBeta.alCambiar = x -> cambio(() -> actual().v[BETA] = x);
         filaF.alCambiar = x -> cambio(() -> actual().v[F] = Math.max(0.001, Math.min(1, x)));
@@ -637,8 +657,7 @@ public class EditorComponentes extends JPanel {
         Comp c = actual();
         if (c == null) return;
         cargando = true;
-        String b = c.base();
-        boolean sextete = b.equals("sextete"), doblete = b.equals("doblete");
+        boolean distCampo = c.tipo.equals("sextete_dist");
         MotorEditor.Fase fase = inicial.fases().get(c.fase);
         long hermanas = comps.stream().filter(k -> k.fase == c.fase).count();
         lblFase.setText("<html><small>Fase: " + fase.nombre()
@@ -649,27 +668,20 @@ public class EditorComponentes extends JPanel {
         double is = modoFisico ? c.is0 : c.v[IS];
         filaIs.setNombre(modoFisico ? String.format("IS a %.0f K", temperaturaRef) : "IS");
         filaIs.mostrar(is, is - 1.5, is + 1.5);
-        filaQs.setNombre(sextete ? "2ε" : "QS");
         filaQs.mostrar(c.v[QS], c.v[QS] - 2, c.v[QS] + 2);
-        filaQs.panel.setVisible(!b.equals("singlete"));
         filaEta.mostrar(c.v[ETA], 0, 1);
-        filaEta.panel.setVisible(!b.equals("singlete"));
         filaEns.mostrar(c.v[ENS], 0.5, Math.max(10, 3 * c.v[ENS]));
-        filaSigma.setUnidad(sextete ? "T" : "mm/s");
-        filaSigma.mostrar(c.v[SIGMA], 0, Math.max(sextete ? 5 : 0.5, 3 * c.v[SIGMA]));
+        filaSigma.setUnidad(distCampo ? "T" : "mm/s");
+        filaSigma.mostrar(c.v[SIGMA], 0, Math.max(distCampo ? 5 : 0.5, 3 * c.v[SIGMA]));
         filaSigma.panel.setVisible(c.tipo.endsWith("_dist"));
         filaEspesor.mostrar(c.v[ESPESOR], 0, Math.max(1000, 3 * c.v[ESPESOR]));
 
         panelNexus.setVisible(!modoFisico);
         panelFisico.setVisible(modoFisico);
         filaCampo.mostrar(c.v[CAMPO], 0, Math.max(60, 1.5 * c.v[CAMPO]));
-        filaCampo.panel.setVisible(sextete || c.v[CAMPO] > 0);
         filaTheta.mostrar(c.v[THETA], 0, 180);
-        filaTheta.panel.setVisible(sextete || c.v[CAMPO] > 0);
         filaBeta.mostrar(c.v[BETA], 0, 180);
-        filaBeta.panel.setVisible(doblete);
         checkIso.setSelected(c.v[ISO] > 0.5);
-        checkIso.setVisible(!b.equals("singlete"));
         filaF.mostrar(c.v[F], 0, 1);
 
         filaTemperatura.mostrar(temperatura, 1, 1500);
@@ -681,11 +693,8 @@ public class EditorComponentes extends JPanel {
         filaOrden.mostrar(c.temperaturaOrden, 0, Math.max(1500, 1.2 * c.temperaturaOrden));
         filaSaturacion.mostrar(c.campoSaturacion, 0, Math.max(70, 1.2 * c.campoSaturacion));
         checkPolvo.setSelected(c.polvo);
-        checkPolvo.setVisible(!b.equals("singlete"));
         filaA23.mostrar(c.razonSextete, 0, 4);
-        filaA23.panel.setVisible(sextete || c.campoSaturacion > 0 || campoExterno > 0);
         filaAdoblete.mostrar(c.razonDoblete, 0.6, 3);
-        filaAdoblete.panel.setVisible(doblete);
         lblSupuesto.setText(c.supuesto ? "<html><div style='width:290px'><small>⚠ Sin datos magnéticos del material: "
                 + "spin y T de orden supuestos (edítelos).</small></div></html>" : "");
         lblSupuesto.setVisible(c.supuesto);
@@ -696,18 +705,31 @@ public class EditorComponentes extends JPanel {
         }
         filaCampo.libre.setVisible(!modoFisico);
         habilitarAngulos();
+        mostrarForma(c);
         mostrarResultadoFisico(c);
         cargando = false;
         revalidate();
         repaint();
     }
 
+    // Lo que depende de la forma actual (una componente puede pasar de singlete a doblete o a
+    // sextete al darle QS o campo): el nombre del QS y si β va con el campo
+    private void mostrarForma(Comp c) {
+        String forma = c.forma();
+        filaQs.setNombre(c.v[CAMPO] > 0.05 ? "QS / 2ε" : "QS");
+        filaQs.setAyuda(c.v[CAMPO] > 0.05 ? "Con campo y el gradiente paralelo a él, el parámetro de Nexus es 2ε" : "Desdoblamiento cuadrupolar");
+        String texto = forma.equals(c.base()) ? "" : "Ahora es un " + forma + " (en el ajuste, " + c.base() + ")";
+        lblForma.setText(texto.isEmpty() ? " " : "<html><small><b>" + texto + "</b></small></html>");
+        habilitarAngulos();
+    }
+
     private void habilitarAngulos() {
         Comp c = actual();
         if (c == null) return;
         boolean iso = c.v[ISO] > 0.5;
-        filaTheta.setEnabled(!iso);
-        filaBeta.setEnabled(!iso);
+        filaTheta.setEnabled(!iso && c.v[CAMPO] > 0.05);
+        // Con el gradiente ligado al campo, β es θ
+        filaBeta.setEnabled(!iso && !c.gradienteConCampo());
         boolean polvo = c.polvo;
         filaA23.setEnabled(!polvo);
         filaAdoblete.setEnabled(!polvo);
@@ -720,7 +742,7 @@ public class EditorComponentes extends JPanel {
         sb.append(String.format("f = %.3f · IS = %.3f mm/s (Doppler 2º orden %+.3f)<br>", c.v[F], c.v[IS], dopplerRelativo(c)));
         sb.append(String.format("B interno %.2f T · <b>B efectivo %.2f T</b>", interno, c.v[CAMPO]));
         if (c.v[ISO] < 0.5 && c.v[CAMPO] > 0) sb.append(String.format(" · θ %.1f°", c.v[THETA]));
-        if (c.v[ISO] < 0.5 && c.base().equals("doblete")) sb.append(String.format(" · β %.1f°", c.v[BETA]));
+        if (c.v[ISO] < 0.5 && Math.abs(c.v[QS]) > 0.005 && !c.gradienteConCampo()) sb.append(String.format(" · β %.1f°", c.v[BETA]));
         sb.append("</small></div></html>");
         lblFisica.setText(sb.toString());
     }

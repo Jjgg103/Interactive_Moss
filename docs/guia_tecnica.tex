@@ -1640,6 +1640,12 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
   \item Comunes a los dos modos: IS (en Mod Physic, el de la temperatura del refinamiento),
     QS o $2\varepsilon$, $\eta$, ensanchamiento (múltiplos de la anchura natural, el
     \texttt{broadening} de Nexus), anchura de la distribución si la hay y espesor de la fase.
+  \item Todos los controles están en todas las componentes, sea cual sea su tipo en el ajuste:
+    un singlete pasa a doblete al darle QS y a sextete al darle campo (o, en Mod Physic, spin,
+    temperatura de orden y campo de saturación). \metodo{Comp.forma()} da la forma actual y el
+    panel la indica si no es la del ajuste. \metodo{Comp.gradienteConCampo()}: con campo, el
+    gradiente va paralelo a él ($\beta = \theta$, y el QS de Nexus es $2\varepsilon$), salvo en
+    los dobletes del ajuste, cuyo $\beta$ sale de A+/A$-$.
   \item La clase interna \clase{Fila}: nombre, slider de 1000 pasos sobre un intervalo
     alrededor del valor, campo de texto (acepta cualquier valor y amplía el intervalo) y,
     en los parámetros ajustables, la casilla «libre».
