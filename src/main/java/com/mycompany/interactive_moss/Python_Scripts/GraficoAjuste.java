@@ -23,6 +23,7 @@ public class GraficoAjuste extends JPanel {
     private double[] velocidades;
     private VerificarEspectro.Modelo modelo;
     private String tituloX = "Velocidad (mm/s)";
+    private int resaltado = -1;   // componente elegida en el editor: trazo continuo y más grueso
 
     public GraficoAjuste() {
         setBackground(Color.WHITE);
@@ -41,6 +42,12 @@ public class GraficoAjuste extends JPanel {
         tituloX = Double.isNaN(escala) ? "Velocidad (unidades medidas: escala desconocida)"
                 : escala == 1.0 ? "Velocidad (mm/s)" : String.format("Velocidad (mm/s, escala ajustada k = %.4f)", escala);
         this.modelo = modelo;
+        repaint();
+    }
+
+    /** Componente que se dibuja resaltada (la que se edita), o -1 para ninguna. */
+    public void setResaltado(int componente) {
+        resaltado = componente;
         repaint();
     }
 
@@ -109,7 +116,7 @@ public class GraficoAjuste extends JPanel {
         Stroke discontinuo = new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[] {6f, 4f}, 0f);
         for (int k = 0; k < modelo.curvas().length; k++) {
             g2.setColor(colorComponente(k));
-            g2.setStroke(discontinuo);
+            g2.setStroke(k == resaltado ? new BasicStroke(2.6f) : discontinuo);
             g2.draw(curva(v, modelo.curvas()[k], px, py));
         }
         g2.setColor(Color.BLACK);

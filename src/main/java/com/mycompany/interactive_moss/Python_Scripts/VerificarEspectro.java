@@ -183,7 +183,7 @@ public final class VerificarEspectro {
                 "--modelo", String.valueOf(modelo), "--hipotesis", String.valueOf(hipotesis),
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
         comando.addAll(datosExperimentales);
-        comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
+        comando.addAll(argumentosHuellas());
         EjecutarPython.ejecutar(comando);
         return leerRefinamiento(Files.readAllLines(informe, StandardCharsets.UTF_8), columnas(datos), "", "");
     }
@@ -205,7 +205,7 @@ public final class VerificarEspectro {
                 "--modelo", String.valueOf(modelo), "--candidatos", String.valueOf(n),
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
         comando.addAll(datosExperimentales);
-        comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
+        comando.addAll(argumentosHuellas());
         EjecutarPython.ejecutar(comando);
 
         List<String> lineas = Files.readAllLines(informe, StandardCharsets.UTF_8);
@@ -289,9 +289,14 @@ public final class VerificarEspectro {
         comando.addAll(List.of("verificar", "--archivo", archivo.getAbsolutePath(),
                 "--salida-datos", datos.toString(), "--salida-informe", informe.toString()));
         comando.addAll(datosExperimentales);
-        comando.addAll(List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString()));
+        comando.addAll(argumentosHuellas());
         EjecutarPython.ejecutar(comando);
         return leer(datos, informe);
+    }
+
+    /** Argumentos del motor con los archivos de huellas: los de la aplicación y los del usuario. */
+    static List<String> argumentosHuellas() {
+        return List.of("--huellas", Configuracion.archivo(HUELLAS).toString(), archivoUsuario().toString());
     }
 
     /** Archivo con las huellas que añade el usuario (en la carpeta de trabajo: la de la aplicación no se puede escribir). */

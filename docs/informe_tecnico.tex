@@ -80,7 +80,7 @@ Lamb-Mössbauer). Tiene tres componentes:
     solapamiento} con el espectro de la muestra formada por todas las fases.
   \item[Espectros experimentales.] \emph{Cargar espectro} (Ctrl+O) abre un espectro medido en
     otra ventana del escritorio, con un panel de datos experimentales y los botones
-    \emph{Verificar}, \emph{Refinar con Nexus} y \emph{Comparar con Nexus}
+    \emph{Calibrar}, \emph{Refinar con Nexus} y \emph{Comparar con Nexus}
     (sección~\ref{sec:analisis}).
   \item[Motor Python (\archivo{moss\_engine.py}).] Programa de línea de comandos
     con siete subcomandos: \texttt{espectro}, \texttt{solapar}, \texttt{interactivo},
@@ -563,11 +563,12 @@ Las fórmulas de Debye implementadas en Java se compararon con las de
 \label{sec:analisis}
 
 Además de simular, el programa analiza espectros medidos. Un archivo de texto se carga en su
-propia ventana del escritorio; el botón \emph{Verificar} responde a la pregunta «¿con qué
+propia ventana del escritorio; el botón \emph{Calibrar} responde a la pregunta «¿con qué
 materiales de la biblioteca se puede explicar este espectro, y con cuánta seguridad?», y los
 botones \emph{Refinar con Nexus} y \emph{Comparar con Nexus} ajustan los candidatos con el
-cálculo completo y dan la fracción de cada fase. Esta sección explica cómo, y por qué de esa
-manera.
+cálculo completo y dan la fracción de cada fase. Después, el editor de componentes permite
+modificar cada componente a mano y ver el efecto al momento. Esta sección explica cómo, y por
+qué de esa manera.
 
 \paragraph{Por qué no buscar a fuerza bruta.} Recorrer cada material de la biblioteca de Nexus y
 cada combinación de parámetros hiperfinos con el cálculo completo sería inabarcable: los
@@ -743,6 +744,37 @@ ese término, el refinamiento movería los parámetros libremente y cualquier ma
 ajustando igual. La probabilidad relativa de cada candidato es $e^{-\Delta\mathrm{BIC}/2}$,
 normalizada. En la mezcla de $\alpha$-Fe y hematita, el candidato correcto queda con el 98\,\%
 frente a hematita y permalloy.
+
+\subsection{El editor de componentes}
+\label{sec:editor}
+
+Tras calibrar, el panel derecho de la ventana muestra el candidato elegido refinado con Nexus.
+Se elige una componente y se modifica, como en Recoil, pero el espectro se recalcula con el
+cálculo completo de Nexus cada vez que se mueve un control, como en la ventana interactiva. Hay
+dos formas de modificarla:
+\begin{itemize}
+  \item \emph{Mod Nexus}: los parámetros de Nexus en bruto (IS, QS o $2\varepsilon$, campo,
+    ángulos, isotropía, $\eta$, ensanchamiento, espesor de la fase y factor $f$).
+  \item \emph{Mod Physic}: los controles físicos de la sección~\ref{sec:fisica}. La temperatura
+    y el campo externo son de la medida y valen para todas las componentes; el cristal
+    ($\theta_D$, spin, temperatura de orden, campo de saturación) y las áreas de los picos son de
+    cada componente. Al entrar en este modo se eligen de forma que el espectro no cambie: la
+    $\theta_D$ que da el $f$ refinado y el campo de saturación que da el campo refinado a la
+    temperatura de la medida. Así, al subir la temperatura se ve cómo baja $f$, cómo se
+    desplaza el IS por el Doppler de segundo orden y cómo cae el campo.
+\end{itemize}
+Los parámetros marcados como «libre» se ajustan con Nexus desde los valores puestos a mano, y
+\emph{Restaurar} vuelve al refinamiento.
+
+\paragraph{¿Tiempo real en Java o en Python?} Un espectro de Nexus de 512 canales tarda
+alrededor de 1\,ms, pero arrancar Python e importar Nexus tarda 0.7\,s (más en la versión
+empaquetada). Calcular en Java obligaría a reescribir el modelo sin los efectos de espesor y
+saturación de Nexus, y una ventana Tkinter aparte quedaría desconectada de las tablas y tarda
+más en redibujar (unos 40\,ms con Matplotlib) que en calcular. Por eso la interfaz y el dibujo
+están en Java y el cálculo en un proceso de Python que se queda abierto mientras existe la
+ventana (\texttt{moss\_engine editor}). Cada recálculo, con la curva de cada componente sola y
+el $\chi^2$, tarda unos 4\,ms. Si los controles se mueven más rápido, solo se calcula el
+último cambio.
 
 \subsection{Otros isótopos}
 \label{sec:isotopos}
@@ -983,14 +1015,16 @@ Python.
 
 \paragraph{Espectros experimentales.} \emph{Cargar espectro} abre un archivo de texto (una
 columna de cuentas por canal o dos de velocidad e intensidad) en su propia ventana. A la
-izquierda, el panel «Datos experimentales»: isótopo, calibración, referencia del IS, anchura
-mínima, pendiente de la línea base, temperatura de la medida y fórmula química, cada dato con
-su casilla «libre». \emph{Verificar} muestra el ajuste con cada componente en su color, el
+izquierda, el panel «Datos experimentales»: isótopo, calibración y fórmula química; la
+referencia del IS aparece tras calibrar, con la que se usó, para poder cambiarla. La anchura de
+las líneas y la pendiente se ajustan siempre, y la temperatura de la medida se cambia en el
+editor. \emph{Calibrar} muestra el ajuste con cada componente en su color, el
 veredicto con su confianza, la tabla de candidatos (con la escala, la referencia y la
 temperatura ajustadas) y la de componentes con sus incertidumbres, y permite ver las
 descomposiciones alternativas. \emph{Añadir a la biblioteca} guarda lo que no se identificó
 como un material nuevo. \emph{Refinar con Nexus} y \emph{Comparar con Nexus} abren el resultado
-del ajuste completo en otra ventana. Todo se explica en la sección~\ref{sec:analisis}.
+del ajuste completo en otra ventana. A la derecha, el editor de componentes
+(sección~\ref{sec:editor}). Todo se explica en la sección~\ref{sec:analisis}.
 
 \subsection{Organización del proyecto}
 \begin{itemize}
@@ -1101,6 +1135,10 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
   \item \textbf{Interfaz}: ventana del espectro cargado, panel de datos experimentales,
     tabla de candidatos, refinamiento y comparación, en \texttt{xvfb} con espectros reales y
     simulados.
+  \item \textbf{Editor de componentes}: una prueba automática del protocolo (un IS cambiado
+    empeora el $\chi^2$, el ajuste lo recupera y \emph{Restaurar} vuelve al refinamiento) y un
+    arnés en \texttt{xvfb} con la ventana real: pasar a Mod Physic no cambia el espectro, ni
+    tampoco ir a 600\,K y volver a 295\,K; al cerrar la ventana no queda ningún proceso.
 \end{itemize}
 
 %======================================================================
@@ -1154,10 +1192,14 @@ Mover un slider en \emph{Interactive} & $\approx 75$\,ms & Redibujar la figura
   Ceres Solver~\cite{ceres}) para 4 parámetros. \\
 Mover un control físico & 0.1\,ms & Fórmulas de Debye y Brillouin en Java. \\
 \texttt{listar} (al preparar la instalación) & 0.71\,s & Casi todo, cargar Nexus. \\
-\emph{Verificar} un espectro & 0.6 a 3\,s & La búsqueda de componentes: 0.6\,s con un sextete
+\emph{Calibrar} un espectro & 0.6 a 3\,s & La búsqueda de componentes: 0.6\,s con un sextete
   ($\alpha$-Fe), 1.5 a 2.5 con dos componentes, 3\,s con el más irregular. No carga Nexus. \\
 \emph{Refinar con Nexus} & 2 a 5\,s & Repetir la verificación y el ajuste de Nexus (0.3 a 2\,s). \\
 \emph{Comparar con Nexus} (3 candidatos) & 4 a 12\,s & Tres refinamientos. \\
+Abrir el editor de componentes & 4 a 10\,s & Arrancar el motor, descomponer y refinar el
+  candidato; en segundo plano, tras calibrar. \\
+Mover un control del editor & $\approx 4$\,ms & Un cálculo de Nexus del modelo y uno por
+  componente; con los controles en movimiento, solo el último cambio. \\
 \bottomrule
 \end{tabularx}
 \caption{Tiempo de cada acción en el equipo de desarrollo (motor sin empaquetar).}
@@ -1293,6 +1335,10 @@ ventana \emph{Interactive}.
         valores del ajuste rápido. Los espesores pueden quedar indeterminados, y la ventana lo
         marca.
       \item Solo se analizan isótopos con transición $1/2 \rightarrow 3/2$.
+      \item La calibración usa siempre 295\,K para comparar con la biblioteca: la temperatura
+        del editor (Mod Physic) solo cambia el modelo que se edita. En el editor, los pesos de
+        los sitios de un material quedan fijos, y en Mod Physic la temperatura de orden de una
+        componente sin datos magnéticos es supuesta.
       \item Con la calibración de Recoil no se aplica su corrección por spline. La primera
         mitad del espectro se toma como la rama que sube.
     \end{itemize}

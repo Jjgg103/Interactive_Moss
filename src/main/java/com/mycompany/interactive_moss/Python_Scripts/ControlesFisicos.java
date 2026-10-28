@@ -502,7 +502,7 @@ public class ControlesFisicos {
     }
 
     // Líneas "clave=valor" de un archivo de la carpeta de scripts; ignora vacías y comentarios (#)
-    private static List<String[]> leerPares(String nombre) {
+    static List<String[]> leerPares(String nombre) {
         List<String[]> pares = new ArrayList<>();
         TxT_Reader lector = new TxT_Reader();
         lector.setRuta(Configuracion.archivo(nombre).toString());

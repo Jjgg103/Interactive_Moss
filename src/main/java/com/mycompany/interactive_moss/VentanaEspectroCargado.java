@@ -1,5 +1,6 @@
 package com.mycompany.interactive_moss;
 
+import com.mycompany.interactive_moss.Python_Scripts.EditorComponentes;
 import com.mycompany.interactive_moss.Python_Scripts.GraficoAjuste;
 import com.mycompany.interactive_moss.Python_Scripts.GraficoSolapamiento;
 import com.mycompany.interactive_moss.Python_Scripts.SpectrumPanel;
@@ -44,12 +45,15 @@ import javax.swing.table.DefaultTableModel;
  * tener dos columnas o más (velocidad e intensidad; el resto se ignora) o una sola (cuentas por
  * canal); las líneas que no son números (cabeceras, comentarios) se ignoran.
  *
- * A la izquierda, los datos experimentales (PanelDatosExperimentales): lo que no se conozca se
- * deja libre. «Verificar» comprueba si el espectro se explica con los materiales de la
- * biblioteca (ver VerificarEspectro); si hay descomposiciones alternativas casi igual de
- * buenas, se pueden ver todas. Los materiales que podrían explicar el espectro se muestran como
- * candidatos ordenados por probabilidad, con la confianza que permiten los datos conocidos.
- * Lo que no coincide se puede añadir a la biblioteca.
+ * A la izquierda, los datos experimentales (PanelDatosExperimentales): la calibración de velocidad
+ * y la fórmula química. «Calibrar» descompone el espectro y comprueba si se explica con los
+ * materiales de la biblioteca (ver VerificarEspectro); si hay descomposiciones alternativas casi
+ * igual de buenas, se pueden ver todas. Los materiales que podrían explicar el espectro se
+ * muestran como candidatos ordenados por probabilidad, con la confianza que permiten los datos
+ * conocidos. Lo que no coincide se puede añadir a la biblioteca.
+ *
+ * A la derecha, tras calibrar, el editor de componentes (EditorComponentes): el candidato elegido
+ * refinado con Nexus, con cada componente modificable y el espectro recalculado al momento.
  */
 public class VentanaEspectroCargado extends JInternalFrame {
     private static final AtomicInteger contador = new AtomicInteger();
@@ -60,7 +64,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
     private final int numero = contador.incrementAndGet();
     private final PanelDatosExperimentales datos;
 
-    private final JButton botonVerificar = new JButton("Verificar (Fe57)");
+    private final JButton botonVerificar = new JButton("Calibrar (Fe57)");
     private final JButton botonAnadir = new JButton("Añadir a la biblioteca...");
     private final JButton botonRefinar = new JButton("Refinar con Nexus");
     private final JButton botonComparar = new JButton("Comparar con Nexus");
@@ -73,6 +77,9 @@ public class VentanaEspectroCargado extends JInternalFrame {
     private final JLabel lblVeredicto = new JLabel();
     private final JLabel lblDetalle = new JLabel();
     private final GraficoAjuste grafico = new GraficoAjuste();
+    private final EditorComponentes editor = new EditorComponentes(grafico);
+    private final JScrollPane scrollEditor;
+    private final JSplitPane divisionEditor;
     private final DefaultTableModel modeloTabla = new DefaultTableModel(
             new Object[] {"", "Tipo", "IS (mm/s)", "QS / 2ε (mm/s)", "B (T)", "Γ (mm/s)", "Área (%)", "Material", "Prob."}, 0) {
         @Override public boolean isCellEditable(int fila, int columna) { return false; }
@@ -92,7 +99,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         super("Espectro cargado: " + archivo.getName(), true, true, true, true);
         this.archivo = archivo;
         this.datos = new PanelDatosExperimentales(archivo, porCanal);
-        datos.alCambiarIsotopo(() -> botonVerificar.setText("Verificar (" + datos.getIsotopo() + ")"));
+        datos.alCambiarIsotopo(() -> botonVerificar.setText("Calibrar (" + datos.getIsotopo() + ")"));
         setToolTipText(archivo.getAbsolutePath());
 
         SpectrumPanel panel = new SpectrumPanel(x, y);
@@ -100,8 +107,8 @@ public class VentanaEspectroCargado extends JInternalFrame {
         if (porCanal) panel.setEjeX("Canal", "%.0f");
         panelCentro.add(panel, BorderLayout.CENTER);
 
-        botonVerificar.setToolTipText("Descompone el espectro en singletes, dobletes y sextetes y los compara "
-                + "con las huellas de los materiales de la biblioteca");
+        botonVerificar.setToolTipText("Calibra el espectro, lo descompone en singletes, dobletes y sextetes y los "
+                + "compara con las huellas de los materiales de la biblioteca");
         botonVerificar.addActionListener(e -> verificar());
         botonAnadir.setToolTipText("Guarda los componentes sin identificar como un material nuevo de la biblioteca");
         botonAnadir.addActionListener(e -> anadirABiblioteca());
@@ -177,12 +184,23 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scrollDatos.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Color.LIGHT_GRAY));
         scrollDatos.getVerticalScrollBar().setUnitIncrement(12);
-        JSplitPane division = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollDatos, panelCentro);
+        // El editor de componentes, a la derecha: aparece tras calibrar
+        scrollEditor = new JScrollPane(editor, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scrollEditor.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Color.LIGHT_GRAY));
+        scrollEditor.getVerticalScrollBar().setUnitIncrement(12);
+        scrollEditor.setVisible(false);
+        divisionEditor = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, panelCentro, scrollEditor);
+        divisionEditor.setResizeWeight(1);
+        JSplitPane division = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollDatos, divisionEditor);
         division.setResizeWeight(0);
         division.setDividerLocation(300);
 
         add(barra, BorderLayout.NORTH);
         add(division, BorderLayout.CENTER);
+        addInternalFrameListener(new javax.swing.event.InternalFrameAdapter() {
+            @Override public void internalFrameClosed(javax.swing.event.InternalFrameEvent e) { editor.cerrar(); }
+        });
     }
 
     /**
@@ -243,7 +261,7 @@ public class VentanaEspectroCargado extends JInternalFrame {
         botonComparar.setEnabled(false);
         argumentosUltimos = argumentos;
         isotopoVerificado = datos.getIsotopo();
-        lblEstado.setText("Verificando...");
+        lblEstado.setText("Calibrando...");
         new SwingWorker<VerificarEspectro.Resultado, Void>() {
             @Override
             protected VerificarEspectro.Resultado doInBackground() throws Exception {
@@ -255,11 +273,16 @@ public class VentanaEspectroCargado extends JInternalFrame {
                 botonVerificar.setEnabled(true);
                 lblEstado.setText(" ");
                 try {
-                    mostrar(get());
+                    VerificarEspectro.Resultado r = get();
+                    Modelo mejor = r.mejor();
+                    // El editor arranca con el candidato que se muestra primero (la mejor descomposición)
+                    editor.iniciar(archivo, argumentos, isotopoVerificado, 1, mejor.hipotesis().isEmpty() ? 0 : 1);
+                    mostrar(r);
+                    mostrarEditor();
                 } catch (ExecutionException ex) {
                     JOptionPane.showMessageDialog(VentanaEspectroCargado.this,
-                            "No se pudo verificar el espectro:\n" + ex.getCause().getMessage(),
-                            "Verificar", JOptionPane.ERROR_MESSAGE);
+                            "No se pudo calibrar el espectro:\n" + ex.getCause().getMessage(),
+                            "Calibrar", JOptionPane.ERROR_MESSAGE);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 }
@@ -267,9 +290,17 @@ public class VentanaEspectroCargado extends JInternalFrame {
         }.execute();
     }
 
+    // El panel del editor, la primera vez que se calibra
+    private void mostrarEditor() {
+        if (scrollEditor.isVisible()) return;
+        scrollEditor.setVisible(true);
+        int ancho = editor.getPreferredSize().width + scrollEditor.getVerticalScrollBar().getPreferredSize().width + 4;
+        divisionEditor.setDividerLocation(Math.max(200, divisionEditor.getWidth() - ancho - divisionEditor.getDividerSize()));
+        divisionEditor.revalidate();
+    }
+
     private void mostrar(VerificarEspectro.Resultado r) {
         ultimo = r;
-        datos.setAnchuraCalibracion(r.info().get("calibracion_anchura"));
         DefaultComboBoxModel<String> opciones = new DefaultComboBoxModel<>();
         for (int k = 0; k < r.modelos().size(); k++) {
             Modelo m = r.modelos().get(k);
@@ -331,7 +362,14 @@ public class VentanaEspectroCargado extends JInternalFrame {
         // Escala y referencia con las que mostrar los valores: los de la hipótesis o los conocidos
         double k = hip != null ? hip.escala() : ultimo.escalaConocida() ? 1.0 : Double.NaN;
         double delta = hip != null ? hip.referencia() : ultimo.referenciaConocida();
-        grafico.setModelo(ultimo.velocidades(), m, k);
+        // Mientras el editor refina con Nexus otro candidato, el ajuste rápido de la verificación
+        int numeroModelo = Math.max(0, comboModelo.getSelectedIndex()) + 1;
+        int numeroHipotesis = hip == null ? 0 : m.hipotesis().indexOf(hip) + 1;
+        if (editor.seleccionar(numeroModelo, numeroHipotesis) || !editor.tieneModelo()) grafico.setModelo(ultimo.velocidades(), m, k);
+        double conocida = ultimo.referenciaConocida();
+        datos.mostrarReferencia(!Double.isNaN(conocida) ? String.format("Usada: δ = %+.3f mm/s.", conocida)
+                : hip != null ? "Libre: el candidato elegido la ajusta a δ = " + conError(hip.referencia(), hip.sReferencia(), 3) + " mm/s."
+                : "Libre: ningún candidato la fijó.");
 
         modeloTabla.setRowCount(0);
         List<Componente> comps = m.componentes();

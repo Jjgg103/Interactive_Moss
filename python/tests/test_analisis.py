@@ -334,6 +334,48 @@ def test_refinamiento_recupera_la_fraccion_de_cada_fase(tmp_path):
     assert r["chi2_reducido"] < 1.2
 
 
+def test_editor_recalcula_ajusta_y_restaura(tmp_path):
+    """El proceso del editor (moss_engine editor): cargar el candidato refinado, recalcular con
+    un IS cambiado (empeora el ajuste), ajustar ese IS (lo recupera) y restaurar."""
+    pytest.importorskip("nexus")
+    import subprocess
+    v, y = espectro_nexus([FE, HEMATITA_NX], 10)
+    archivo = guardar(tmp_path / "e.txt", v, y)
+    p = subprocess.Popen([sys.executable, "-u", os.path.join(CARPETA, "moss_engine.py"), "editor", "--archivo", archivo,
+                          "--huellas", *HUELLAS], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", cwd=tmp_path)
+
+    def pedir(peticion=None):
+        if peticion:
+            p.stdin.write(peticion + "\n")
+            p.stdin.flush()
+        lineas = []
+        while (linea := p.stdout.readline().rstrip("\n")) != "fin":
+            lineas.append(linea)
+        assert not any(l.startswith("error=") for l in lineas), lineas
+        return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in lineas if "=" in l}, lineas
+
+    try:
+        assert pedir()[1] == ["listo"]
+        r, lineas = pedir("cargar 1 1")
+        comps = [l.split("=", 1)[1].split(";") for l in lineas if l.startswith("componente=")]
+        chi2 = float(r["chi2"])
+        assert chi2 < 1.2
+        is0 = float(comps[0][3])
+        otro = f"is={is0 + 0.1}"
+        tokens = [otro] + ["is=" + c[3] for c in comps[1:]]
+        assert float(pedir("calcular " + " ".join(tokens))[0]["chi2"]) > 10 * chi2
+        r, lineas = pedir("ajustar 0:is " + " ".join(tokens))
+        ajustado = [l.split("=", 1)[1].split(";") for l in lineas if l.startswith("componente=")][0]
+        assert float(ajustado[3]) == pytest.approx(is0, abs=0.01)
+        assert float(r["chi2"]) == pytest.approx(chi2, rel=0.05)
+        assert float(pedir("restaurar")[0]["chi2"]) == pytest.approx(chi2, rel=1e-6)
+    finally:
+        p.stdin.write("salir\n")
+        p.stdin.flush()
+        assert p.wait(timeout=30) == 0
+
+
 def test_comparacion_con_nexus_ordena_los_candidatos(tmp_path):
     pytest.importorskip("nexus")
     import refinar

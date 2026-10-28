@@ -278,7 +278,8 @@ def refinar(v, y, sigma, m, hip, materiales, opc):
             "errores": errores, "chi2": chi2, "chi2_huella": chi2_huella,
             "bic": chi2 + chi2_huella + n_param * np.log(len(y)),
             "chi2_reducido": chi2 / max(len(y) - n_param, 1), "parametros": n_param,
-            "duracion": duracion, "escala": escala, "referencia": referencia, "temperatura": temperatura}
+            "duracion": duracion, "escala": escala, "referencia": referencia, "temperatura": temperatura,
+            "sigma": sigma, "fondo": fondo, "scaling": espectro.scaling.value, "background": espectro.background.value}
 
 
 def preparar_modelo(args):

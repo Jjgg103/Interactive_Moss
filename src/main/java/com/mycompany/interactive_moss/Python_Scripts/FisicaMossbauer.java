@@ -87,6 +87,12 @@ public final class FisicaMossbauer {
         return Math.toDegrees(Math.acos(Math.sqrt(Math.max(0.0, Math.min(1.0, c2)))));
     }
 
+    /** Razón A+/A- del doblete con el gradiente a β grados del haz (inversa de anguloDoblete). */
+    public static double razonDoblete(double betaGrados) {
+        double c2 = Math.pow(Math.cos(Math.toRadians(betaGrados)), 2);
+        return 3.0 * (1.0 + c2) / (5.0 - 3.0 * c2);
+    }
+
     // Función de Brillouin B_S(x)
     private static double brillouin(double s, double x) {
         double c1 = (2 * s + 1) / (2 * s);

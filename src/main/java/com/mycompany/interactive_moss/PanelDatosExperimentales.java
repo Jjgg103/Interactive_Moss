@@ -22,11 +22,16 @@ import javax.swing.JTextField;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 /**
- * Datos experimentales de un espectro cargado, para la verificación. Cada dato que el usuario
- * no conozca se marca como «libre» y el motor lo ajusta. La escala de velocidad también puede
- * ser aproximada o desconocida: el motor la ajusta en cada hipótesis, pero entonces solo se
- * pueden confirmar materiales si el espectro tiene datos de sobra (varios componentes), y la
- * fórmula química de la muestra ayuda a descartar candidatos.
+ * Datos experimentales de un espectro cargado, para la calibración: el isótopo, la calibración de
+ * velocidad y la fórmula química de la muestra. La escala de velocidad puede ser aproximada o
+ * desconocida: el motor la ajusta en cada hipótesis, pero entonces solo se pueden confirmar
+ * materiales si el espectro tiene datos de sobra (varios componentes), y la fórmula química de la
+ * muestra ayuda a descartar candidatos.
+ *
+ * La referencia del IS no se pide al principio (se toma la del α-Fe o la del patrón del isótopo):
+ * aparece tras calibrar, con la que se usó, y se puede cambiar para volver a calibrar. La anchura
+ * de las líneas y la pendiente de la línea base se ajustan siempre, y la temperatura de la medida
+ * es la ambiente (en el editor de componentes, «Mod Physic», se puede cambiar).
  */
 public class PanelDatosExperimentales extends JPanel {
     /** Referencia del IS: lo que hay que sumar al IS medido para tenerlo respecto al α-Fe (mm/s). */
@@ -93,15 +98,12 @@ public class PanelDatosExperimentales extends JPanel {
     private final JCheckBox libreReferencia = new JCheckBox("libre");
     private final JLabel lblReferenciaCal = new JLabel("α-Fe (lo fija la calibración)");
     private final JLabel lblReferenciaNota = new JLabel();
+    private final JLabel lblReferenciaUsada = new JLabel();
+    private final JLabel lblReferenciaCambiar = new JLabel("<html><small>Si la cambia, vuelva a calibrar.</small></html>");
+    // La referencia del IS: oculta hasta la primera calibración
+    private final JPanel panelReferencia = new JPanel(new GridBagLayout());
 
-    private final JTextField txtAnchura = campo("0.20");
-    private final JCheckBox libreAnchura = new JCheckBox("libre", true);
-    private final JLabel lblAnchuraCal = new JLabel(" ");
-    private final JTextField txtPendiente = campo("0.0");
-    private final JCheckBox librePendiente = new JCheckBox("libre", true);
     private final JTextField txtFormula = new JTextField(14);
-    private final JTextField txtTemperatura = campo("295");
-    private final JCheckBox libreTemperatura = new JCheckBox("libre");
 
     public PanelDatosExperimentales(File espectro, boolean porCanal) {
         super(new GridBagLayout());
@@ -117,7 +119,6 @@ public class PanelDatosExperimentales extends JPanel {
         g.insets = new Insets(2, 0, 2, 0);
 
         titulo(g, "Datos experimentales");
-        nota(g, "Lo que no se conozca, márquelo como «libre»: se ajusta con los datos.");
 
         // ---- Isótopo
         titulo(g, "Isótopo resonante");
@@ -164,12 +165,19 @@ public class PanelDatosExperimentales extends JPanel {
         comboEscala.setToolTipText("Si no es exacta, la escala se ajusta con la biblioteca en cada hipótesis");
         comboEscala.addActionListener(e -> actualizar());
 
-        // ---- Referencia del IS
-        titulo(g, "Referencia del IS");
-        fila(g, lblReferenciaCal);
-        fila(g, lblReferenciaNota);
-        fila(g, comboReferencia);
-        fila(g, sangria(txtReferencia, new JLabel("mm/s"), libreReferencia));
+        // ---- Referencia del IS (en su propio panel, que aparece tras calibrar)
+        GridBagConstraints gr = (GridBagConstraints) g.clone();
+        gr.gridy = 0;
+        gr.insets = new Insets(2, 0, 2, 0);
+        titulo(panelReferencia, gr, "Referencia del IS");
+        fila(panelReferencia, gr, lblReferenciaUsada);
+        fila(panelReferencia, gr, lblReferenciaCal);
+        fila(panelReferencia, gr, lblReferenciaNota);
+        fila(panelReferencia, gr, comboReferencia);
+        fila(panelReferencia, gr, sangria(txtReferencia, new JLabel("mm/s"), libreReferencia));
+        fila(panelReferencia, gr, lblReferenciaCambiar);
+        panelReferencia.setVisible(false);
+        fila(g, panelReferencia);
         libreReferencia.setToolTipText("Busca el desplazamiento común de todos los IS que mejor encaja con la biblioteca");
         comboReferencia.addActionListener(e -> {
             Referencia r = (Referencia) comboReferencia.getSelectedItem();
@@ -178,26 +186,8 @@ public class PanelDatosExperimentales extends JPanel {
         });
         libreReferencia.addActionListener(e -> actualizar());
 
-        // ---- Líneas y línea base
-        titulo(g, "Líneas");
-        fila(g, new JLabel("Anchura mínima de las líneas"));
-        fila(g, sangria(txtAnchura, new JLabel("mm/s"), libreAnchura));
-        fila(g, sangria(lblAnchuraCal));
-        fila(g, new JLabel("Pendiente de la línea base"));
-        fila(g, sangria(txtPendiente, new JLabel("por mm/s"), librePendiente));
-        txtAnchura.setToolTipText("Ninguna línea será más estrecha (la del equipo: fuente y detector)");
-        txtPendiente.setToolTipText("0 si el espectro está bien plegado y normalizado");
-        libreLigado(libreAnchura, txtAnchura);
-        libreLigado(librePendiente, txtPendiente);
-
         // ---- Muestra
         titulo(g, "Muestra");
-        fila(g, new JLabel("Temperatura de la medida"));
-        fila(g, sangria(txtTemperatura, new JLabel("K"), libreTemperatura));
-        txtTemperatura.setToolTipText("Las huellas se pasan a esta temperatura (IS por el Doppler de segundo orden, "
-                + "campo por la imanación)");
-        libreTemperatura.setToolTipText("Busca la temperatura que mejor explica el espectro con cada candidato");
-        libreLigado(libreTemperatura, txtTemperatura);
         fila(g, new JLabel("Fórmula química o elementos"));
         fila(g, sangria(txtFormula));
         nota(g, "Opcional, p. ej. «Fe2O3» o «Fe, O, C». Descarta los materiales con elementos que la "
@@ -210,7 +200,7 @@ public class PanelDatosExperimentales extends JPanel {
     }
 
     /**
-     * Argumentos del motor para "verificar". Si falta un archivo de calibración lo pide; lanza
+     * Argumentos del motor para "verificar" (calibrar). Si falta un archivo de calibración lo pide; lanza
      * IllegalArgumentException con un mensaje para el usuario si falta un dato o no es un número.
      */
     public List<String> argumentos() {
@@ -242,19 +232,6 @@ public class PanelDatosExperimentales extends JPanel {
             if (libre(libreReferencia)) a.add("--referencia-is-libre");
             else a.addAll(List.of("--referencia-is", texto(numero(txtReferencia, "Referencia del IS"))));
         }
-        if (!libre(libreAnchura)) {
-            double anchura = numero(txtAnchura, "Anchura mínima");
-            if (anchura <= 0) throw new IllegalArgumentException("La anchura mínima debe ser positiva.");
-            a.addAll(List.of("--anchura-min", texto(anchura)));
-        }
-        if (!libre(librePendiente)) a.addAll(List.of("--pendiente", texto(numero(txtPendiente, "Pendiente"))));
-        if (libre(libreTemperatura)) {
-            a.add("--temperatura-libre");
-        } else {
-            double t = numero(txtTemperatura, "Temperatura");
-            if (t <= 0) throw new IllegalArgumentException("La temperatura debe ser positiva (en kelvin).");
-            a.addAll(List.of("--temperatura", texto(t)));
-        }
         String formula = getFormula();
         if (!formula.isEmpty()) {
             Set<String> desconocidos = new java.util.TreeSet<>();
@@ -279,7 +256,7 @@ public class PanelDatosExperimentales extends JPanel {
         return (String) comboIsotopo.getSelectedItem();
     }
 
-    /** Para actualizar lo que depende del isótopo (el texto del botón «Verificar»). */
+    /** Para actualizar lo que depende del isótopo (el texto del botón «Calibrar»). */
     public void alCambiarIsotopo(Runnable r) {
         alCambiarIsotopo.add(r);
     }
@@ -289,7 +266,7 @@ public class PanelDatosExperimentales extends JPanel {
     }
 
     // Con otro isótopo, la calibración de α-Fe fija la escala pero no la referencia del IS (va
-    // respecto al patrón de ese isótopo); las referencias y la anchura por defecto cambian
+    // respecto al patrón de ese isótopo); las referencias cambian
     private void cambiarIsotopo() {
         Referencia[] refs = esHierro() ? REFERENCIAS : REFERENCIAS_OTRAS;
         comboReferencia.setModel(new javax.swing.DefaultComboBoxModel<>(refs));
@@ -297,8 +274,6 @@ public class PanelDatosExperimentales extends JPanel {
         lblReferenciaNota.setText(esHierro() ? "" : "<html><small>IS respecto al patrón del isótopo. Con calibración de "
                 + "α-Fe, el cero es el del α-Fe medido con la fuente de ⁵⁷Co: indique el desplazamiento o déjelo libre."
                 + "</small></html>");
-        if ("Sn119".equals(getIsotopo())) txtAnchura.setText("0.65");
-        else if (esHierro()) txtAnchura.setText("0.20");
         actualizar();
         alCambiarIsotopo.forEach(Runnable::run);
     }
@@ -317,9 +292,14 @@ public class PanelDatosExperimentales extends JPanel {
         return List.of("--escala-min", texto(min), "--escala-max", texto(max));
     }
 
-    /** Lo que ajustó el motor, para mostrarlo junto al dato: anchura de las líneas del α-Fe de calibración. */
-    public void setAnchuraCalibracion(String anchura) {
-        lblAnchuraCal.setText(anchura == null ? " " : "<html><small>α-Fe de calibración: Γ = " + anchura + " mm/s</small></html>");
+    /**
+     * Tras calibrar: muestra la referencia del IS, con la que se usó (o la que ajustó el candidato
+     * elegido si era libre), para poder cambiarla y volver a calibrar.
+     */
+    public void mostrarReferencia(String usada) {
+        lblReferenciaUsada.setText("<html><div style='width:200px'><small>" + usada + "</small></div></html>");
+        panelReferencia.setVisible(true);
+        revalidate();
     }
 
     /** Descripción corta de la calibración elegida. */
@@ -343,6 +323,7 @@ public class PanelDatosExperimentales extends JPanel {
         boolean porCalibracion = esHierro() && porCanal && (calAlfaFe.isSelected() || calRecoil.isSelected());
         lblReferenciaNota.setVisible(!esHierro());
         lblReferenciaCal.setVisible(porCalibracion);
+        lblReferenciaCambiar.setVisible(!porCalibracion);
         comboReferencia.setVisible(!porCalibracion);
         txtReferencia.getParent().setVisible(!porCalibracion);
         Referencia r = (Referencia) comboReferencia.getSelectedItem();
@@ -355,7 +336,6 @@ public class PanelDatosExperimentales extends JPanel {
             Precision p = (Precision) comboEscala.getSelectedItem();
             txtVmax.setEnabled(calVmax.isSelected() && !(p != null && Double.isNaN(p.margen())));
             comboEscala.setEnabled(calVmax.isSelected());
-            libreLigado(librePlegado, txtPlegado);
             librePlegado.setEnabled(calVmax.isSelected());
             txtPlegado.setEnabled(calVmax.isSelected() && !librePlegado.isSelected());
         }
@@ -418,20 +398,32 @@ public class PanelDatosExperimentales extends JPanel {
     }
 
     private void titulo(GridBagConstraints g, String texto) {
+        titulo(this, g, texto);
+    }
+
+    private static void titulo(JPanel panel, GridBagConstraints g, String texto) {
         JLabel l = new JLabel(texto);
         l.setFont(l.getFont().deriveFont(java.awt.Font.BOLD));
         Insets antes = g.insets;
-        g.insets = new Insets(g.gridy == 0 ? 0 : 10, 0, 2, 0);
-        fila(g, l);
+        g.insets = new Insets(g.gridy == 0 && panel instanceof PanelDatosExperimentales ? 0 : 10, 0, 2, 0);
+        fila(panel, g, l);
         g.insets = antes;
     }
 
     private void nota(GridBagConstraints g, String texto) {
-        fila(g, new JLabel("<html><div style='width:200px'><small>" + texto + "</small></div></html>"));
+        nota(this, g, texto);
+    }
+
+    private static void nota(JPanel panel, GridBagConstraints g, String texto) {
+        fila(panel, g, new JLabel("<html><div style='width:200px'><small>" + texto + "</small></div></html>"));
     }
 
     private void fila(GridBagConstraints g, Component c) {
-        add(c, g);
+        fila(this, g, c);
+    }
+
+    private static void fila(JPanel panel, GridBagConstraints g, Component c) {
+        panel.add(c, g);
         g.gridy++;
     }
 

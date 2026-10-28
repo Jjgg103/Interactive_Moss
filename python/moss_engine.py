@@ -10,6 +10,7 @@
 #   verificar    Descompone un espectro experimental y lo compara con las huellas de los materiales
 #   refinar      Ajusta con Nexus un candidato de la verificación (fracción de cada fase)
 #   comparar     Refina con Nexus los mejores candidatos y los ordena por el ajuste completo
+#   editor       Proceso permanente que recalcula el espectro al editar las componentes (ver editor.py)
 #   listar       Escribe Materiales.txt, Isotopos.txt, MaterialIsotopo.txt, DatosIsotopos.txt,
 #                NuclearIsotopos.txt y DebyeMateriales.txt con lo que ofrece Nexus
 #
@@ -204,6 +205,11 @@ def comando_refinar(args):
 def comando_comparar(args):
     import refinar
     refinar.comando_comparar(args)
+
+
+def comando_editor(args):
+    import editor
+    editor.comando_editor(args)
 
 
 def comando_interactivo(args):
@@ -402,6 +408,10 @@ def main():
     p.add_argument("--modelo", type=int, default=1, help="Descomposición (1 = la mejor)")
     p.add_argument("--candidatos", type=int, default=3, help="Cuántos candidatos refinar (los más probables)")
     p.set_defaults(func=comando_comparar)
+
+    p = sub.add_parser("editor", help="Editar las componentes de un espectro calibrado (lee peticiones de la entrada)")
+    argumentos_verificar(p)
+    p.set_defaults(func=comando_editor)
 
     p = sub.add_parser("listar", help="Generar los archivos de datos que lee la interfaz Java")
     p.add_argument("--carpeta", default=".")

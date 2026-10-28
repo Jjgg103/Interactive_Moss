@@ -94,6 +94,7 @@ Copy-Item python\HuellasMateriales.txt "$Entrada\python\"
     --hidden-import analisis `
     --hidden-import fisica `
     --hidden-import refinar `
+    --hidden-import editor `
     --hidden-import PIL._tkinter_finder `
     --collect-all nexus `
     --distpath "$Build\pyinstaller\dist" `

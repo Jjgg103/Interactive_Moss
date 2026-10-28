@@ -143,10 +143,12 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay cuatro formas de tr
     espectro al mover cada slider, añade efectos experimentales (ruido de Poisson, fondo,
     deriva, no linealidad del transductor\ldots) y permite ajustar los parámetros con Nexus.
   \item \textbf{Ventana de un espectro cargado (Java Swing)}: \emph{Cargar espectro} abre un
-    espectro medido. Con los datos experimentales que se conozcan (calibración, referencia del
-    IS, temperatura, fórmula\ldots), \emph{Verificar} lo describe en componentes y lo compara
-    con una biblioteca de huellas de materiales; \emph{Refinar} y \emph{Comparar con Nexus}
-    ajustan los candidatos con el cálculo completo y dan la fracción de cada fase.
+    espectro medido. Con la calibración de velocidad y la fórmula química, \emph{Calibrar} lo
+    describe en componentes y lo compara con una biblioteca de huellas de materiales;
+    \emph{Refinar} y \emph{Comparar con Nexus} ajustan los candidatos con el cálculo completo
+    y dan la fracción de cada fase. A la derecha, el editor de componentes permite modificar
+    cada componente (con los parámetros de Nexus o con los controles físicos) y ver el
+    espectro recalculado por Nexus al momento.
 \end{itemize}
 
 \begin{table}[H]
@@ -156,11 +158,12 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay cuatro formas de tr
 \toprule
 Capa & Lenguaje / tecnología & Archivos \\
 \midrule
-Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (25 clases) \\
+Interfaz principal & Java 25, Swing & \archivo{src/main/java/\ldots} (27 clases) \\
 Motor de cálculo & Python 3.13, argparse, NumPy, SciPy & \archivo{python/moss\_engine.py} \\
 Ventana interactiva & Python, Tkinter, Matplotlib & \archivo{python/InteractiveSpectrum.py} \\
 Análisis de espectros & Python, NumPy, SciPy (sin Nexus) & \archivo{python/analisis.py} \\
 Refinamiento & Python y Nexus & \archivo{python/refinar.py} \\
+Editor de componentes & Python y Nexus (proceso permanente) & \archivo{python/editor.py} \\
 Modelos físicos compartidos & Python, SciPy & \archivo{python/fisica.py} \\
 Pruebas del análisis & pytest & \archivo{python/tests/} \\
 Física nuclear & Nexus 2.0.0 (C++ con enlace SWIG) & paquete \texttt{nexus} de Anaconda \\
@@ -234,12 +237,18 @@ Principios de diseño que conviene mantener:
     \emph{Solapar} recoge las fases.
   \item \textbf{El análisis no carga Nexus.} \archivo{analisis.py} solo usa NumPy y SciPy
     (y los datos nucleares que \texttt{listar} escribe en \archivo{NuclearIsotopos.txt}), para
-    que \emph{Verificar} no pague el segundo largo de \texttt{import nexus}. Nexus entra solo en
+    que \emph{Calibrar} no pague el segundo largo de \texttt{import nexus}. Nexus entra solo en
     \archivo{refinar.py}, que lo importa dentro de sus funciones.
   \item \textbf{El refinamiento repite la verificación.} \texttt{refinar} y \texttt{comparar}
     reciben los mismos argumentos que \texttt{verificar} más el número de descomposición y de
     candidato, y vuelven a calcularlo todo: el análisis es determinista y así Java no tiene
     que enviar el resultado de vuelta.
+  \item \textbf{La excepción: el editor de componentes.} Para ver el efecto de cada cambio al
+    momento, \texttt{moss\_engine editor} es un proceso que se queda abierto mientras la
+    ventana del espectro cargado existe, con el espectro, la descomposición y el refinamiento
+    en memoria. \clase{MotorEditor} le habla por la entrada y la salida estándar (una petición
+    por línea, la respuesta acaba en \texttt{fin}). Un espectro tarda unos 4\,ms; arrancar un
+    proceso por cada movimiento de un slider costaría 0.7\,s.
 \end{enumerate}
 
 \paragraph{Clases del análisis de espectros.} No están en la figura~\ref{fig:clases}.
@@ -250,7 +259,9 @@ verificar, un \clase{GraficoAjuste} y dos tablas. Llama a los métodos estático
 \clase{VerificarEspectro} (\metodo{verificar}, \metodo{refinar}, \metodo{comparar},
 \metodo{anadirHuella}), que lanzan el motor con \clase{EjecutarPython} y leen sus archivos.
 Los resultados del refinamiento y de la comparación se abren en una
-\clase{VentanaRefinamiento} nueva del escritorio.
+\clase{VentanaRefinamiento} nueva del escritorio. A la derecha, tras calibrar, un
+\clase{EditorComponentes} con su \clase{MotorEditor} (el proceso permanente del editor), que
+dibuja en el mismo \clase{GraficoAjuste}.
 
 \subsection{Mapa de las clases Java}
 
@@ -365,8 +376,8 @@ Interactive_Moss/
 │   ├── Interactive_Moss.java     main(): escritorio, barra, menú «Ventanas»
 │   ├── VentanaSimulacion.java    una ventana de simulación (una fase)
 │   ├── VentanaSolapamiento.java  ventana de observación del solapamiento
-│   ├── VentanaEspectroCargado.java  un espectro medido: verificar, refinar, comparar
-│   ├── PanelDatosExperimentales.java  calibración, referencia, temperatura... (o libres)
+│   ├── VentanaEspectroCargado.java  un espectro medido: calibrar, refinar, comparar, editar
+│   ├── PanelDatosExperimentales.java  isótopo, calibración, fórmula (y referencia tras calibrar)
 │   ├── VentanaRefinamiento.java  resultado del refinamiento o de la comparación con Nexus
 │   └── Python_Scripts/           (paquete; el nombre es histórico, todo es Java)
 │       ├── Configuracion.java        rutas: motor, scripts, carpeta de trabajo
@@ -387,13 +398,16 @@ Interactive_Moss/
 │       ├── GraficoSolapamiento.java  gráfica del solapamiento (Java2D)
 │       ├── GraficoAjuste.java        gráfica de la verificación: datos, ajuste, componentes
 │       ├── VerificarEspectro.java    comandos verificar/refinar/comparar y lectura del informe
+│       ├── EditorComponentes.java    editor de componentes (Mod Nexus / Mod Physic, ajuste)
+│       ├── MotorEditor.java          proceso permanente "moss_engine editor" y su protocolo
 │       └── TxT_Reader.java           lectura de archivos de texto
 ├── python/
 │   ├── moss_engine.py            motor: espectro / solapar / interactivo / listar /
-│   │                             verificar / refinar / comparar
+│   │                             verificar / refinar / comparar / editor
 │   ├── InteractiveSpectrum.py    ventana interactiva (se importa desde el motor)
 │   ├── analisis.py               verificación: calibración, componentes, hipótesis
 │   ├── refinar.py                refinamiento y comparación con Nexus
+│   ├── editor.py                 editor de componentes: proceso permanente con Nexus
 │   ├── fisica.py                 Debye, Doppler 2.º orden, Brillouin, Kuz'min, áreas
 │   ├── tests/test_analisis.py    pruebas del análisis (pytest)
 │   ├── HuellasMateriales.txt     ESCRITO A MANO: huellas de la biblioteca
@@ -776,11 +790,11 @@ gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
     escritorio centrada.
 \end{enumerate}
 
-\subsection{«Verificar»}
+\subsection{«Calibrar»}
 \label{sec:flujo-verificar}
 
 \begin{enumerate}
-  \item \metodo{verificar()} pide a \metodo{PanelDatosExperimentales.argumentos()} los argumentos
+  \item \metodo{verificar()} (el botón \emph{Calibrar}) pide a \metodo{PanelDatosExperimentales.argumentos()} los argumentos
     del motor. Si falta un archivo de calibración, el panel lo pide; si un dato no es un número
     o la fórmula tiene un símbolo que no es un elemento, lanza
     \texttt{IllegalArgumentException} con el mensaje para el usuario.
@@ -802,6 +816,47 @@ gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
     hay candidatos casi igual de probables.
   \item \metodo{motivoSinEscala} decide si se puede añadir a la biblioteca o refinar: no, si la
     escala o la referencia no se conocen y ningún candidato confirmado las fijó.
+  \item \metodo{mostrarHipotesis} también hace aparecer la referencia del IS en el panel
+    izquierdo (\metodo{PanelDatosExperimentales.mostrarReferencia}) con la que se usó o la que
+    ajustó el candidato, y le dice al editor qué candidato cargar (sección~\ref{sec:flujo-editor}).
+\end{enumerate}
+
+\subsection{El editor de componentes}
+\label{sec:flujo-editor}
+
+\begin{enumerate}
+  \item Al terminar la calibración, \metodo{EditorComponentes.iniciar} cierra el motor anterior
+    y, en el hilo del editor, arranca \texttt{moss\_engine editor} con los mismos argumentos
+    (\metodo{MotorEditor.iniciar}: espera la línea \texttt{listo}) y le pide
+    \texttt{cargar 1 h} (la mejor descomposición, su primer candidato o 0 si no hay). El panel
+    derecho de la ventana se muestra la primera vez.
+  \item En el motor, \metodo{Editor.cargar} verifica la descomposición, refina el candidato con
+    \metodo{refinar.refinar} y guarda lo que no cambia al editar: el material de cada fase, la
+    fase y el peso de cada componente, y la escala y el fondo del ajuste de Nexus
+    ($S\,T(v) + B$). Responde el estado (\texttt{general}, \texttt{fase},
+    \texttt{componente}), la velocidad, los datos y las curvas.
+  \item Cada vez que se elige otro candidato o descomposición, \metodo{mostrarHipotesis} llama a
+    \metodo{seleccionar(modelo, hipotesis)}: si cambia, se carga (mientras tanto el gráfico es
+    el del ajuste rápido); si no (por ejemplo, tras \emph{Refinar con Nexus}), no se toca nada.
+  \item Mover un control llama a \metodo{cambio}: aplica el valor, copia a las demás componentes
+    de la fase lo que es de la fase (espesor, $f$, $\theta_D$), en Mod Physic recalcula los
+    valores de Nexus de todas (\metodo{aplicarFisicos}) y llama a \metodo{programarCalculo}.
+    Esta deja la petición en \texttt{pendiente} (un \texttt{AtomicReference}); si no había otra,
+    encarga al hilo del editor \metodo{calcularPendiente}. Si llegan más cambios mientras se
+    calcula, solo se calcula el último. Cada carga sube \texttt{generacion}, y las respuestas de
+    una generación anterior se descartan.
+  \item \texttt{calcular} lleva los 11 valores de Nexus de cada componente
+    (\texttt{MotorEditor.CLAVES}); \metodo{Editor.curvas} reconstruye las capas, calcula el
+    modelo, la curva de cada componente sola (su sitio en una capa con su parte del espesor de
+    la fase) y el $\chi^2$ reducido. \metodo{mostrarCurvas} las pasa al \clase{GraficoAjuste},
+    con la componente elegida resaltada.
+  \item \emph{Ajustar libres} envía \texttt{ajustar} con las casillas «libre» de todas las
+    componentes (IS, QS, $\eta$, ensanchamiento, espesor y, en Mod Nexus, el campo). El motor
+    las marca como variables de \texttt{nx.Fit} (con la escala y el fondo) y responde el estado
+    con los errores (\texttt{error\_ajuste}). \emph{Restaurar} envía \texttt{restaurar}: vuelve
+    al refinamiento, también la escala y el fondo.
+  \item Al cerrar la ventana, \metodo{cerrar} envía \texttt{salir}. Si Java termina sin
+    hacerlo, el motor acaba solo al cerrarse su entrada estándar.
 \end{enumerate}
 
 \subsection{«Añadir a la biblioteca»}
@@ -1492,14 +1547,16 @@ Habla con & La crea \clase{VentanaSolapamiento}; \clase{VentanaSimulacion} usa s
 
 \begin{ficha}
 Papel & Un espectro medido en el escritorio: el panel de datos experimentales a la izquierda;
-  a la derecha, el espectro tal como llega y, tras verificar, el ajuste, el veredicto, la
-  tabla de candidatos y la de componentes. Botones \emph{Verificar}, \emph{Comparar con
-  Nexus}, \emph{Refinar con Nexus} y \emph{Añadir a la biblioteca}. \\
+  en el centro, el espectro tal como llega y, tras calibrar, el ajuste, el veredicto, la
+  tabla de candidatos y la de componentes; a la derecha, tras calibrar, el editor de
+  componentes. Botones \emph{Calibrar}, \emph{Comparar con Nexus}, \emph{Refinar con Nexus} y
+  \emph{Añadir a la biblioteca}. \\
 Estado & \texttt{archivo}, \texttt{numero} (para los archivos de intercambio), \texttt{datos}
   (el panel), \texttt{ultimo} (el \texttt{Resultado}), \texttt{argumentosUltimos} y
   \texttt{isotopoVerificado} (los de la última verificación: el refinamiento usa los mismos). \\
 Habla con & \clase{PanelDatosExperimentales}, \clase{VerificarEspectro},
-  \clase{GraficoAjuste}, \clase{VentanaRefinamiento}; la crea \clase{Interactive\_Moss}. \\
+  \clase{GraficoAjuste}, \clase{EditorComponentes}, \clase{VentanaRefinamiento}; la crea
+  \clase{Interactive\_Moss}. \\
 \end{ficha}
 
 \begin{itemize}
@@ -1511,18 +1568,22 @@ Habla con & \clase{PanelDatosExperimentales}, \clase{VerificarEspectro},
   \item \metodo{refinar}, \metodo{comparar}, \metodo{ejecutarNexus} (con la interfaz
     \texttt{TareaNexus}): sección~\ref{sec:flujo-refinar}.
   \item \metodo{anadirABiblioteca}, \metodo{motivoSinEscala}, \metodo{conError}.
+  \item \metodo{mostrarEditor}: muestra el panel del editor la primera vez que se calibra. Un
+    \texttt{InternalFrameListener} cierra el motor del editor al cerrar la ventana.
 \end{itemize}
 
 %----------------------------------------------------------------------
 \subsection{\clase{PanelDatosExperimentales}}
 
 \begin{ficha}
-Papel & Los datos experimentales de un espectro cargado, cada uno con su casilla «libre», y
-  su traducción a argumentos del motor. \\
+Papel & Los datos experimentales de un espectro cargado (isótopo, calibración y fórmula) y su
+  traducción a argumentos del motor. La referencia del IS está en \texttt{panelReferencia},
+  oculto hasta la primera calibración: antes se usa la del $\alpha$-Fe (o la del patrón del
+  isótopo). La anchura de las líneas y la pendiente se ajustan siempre, y la temperatura es la
+  ambiente (295\,K): se cambia en el editor, en Mod Physic. \\
 Estado & Isótopo (combo con \metodo{VerificarEspectro.isotoposAnalizables()}); calibración
   (\texttt{calAlfaFe}, \texttt{calRecoil} o \texttt{calVmax}, con sus archivos, la velocidad
-  máxima, su precisión y el plegado); referencia del IS; anchura mínima; pendiente;
-  temperatura; fórmula. \\
+  máxima, su precisión y el plegado); referencia del IS; fórmula. \\
 Habla con & Lo crea \clase{VentanaEspectroCargado}, que le pide \metodo{argumentos()}. \\
 \end{ficha}
 
@@ -1531,17 +1592,70 @@ Habla con & Lo crea \clase{VentanaEspectroCargado}, que le pide \metodo{argument
     \texttt{-{}-calibracion} o \texttt{-{}-velocidad-max} con \texttt{-{}-plegado}), la escala
     (\metodo{argumentosEscala}: \texttt{-{}-escala-min/-max} según la precisión; «desconocida»
     toma 10\,mm/s como nominal y $k$ entre 0.1 y 1.6), la referencia (\texttt{-{}-referencia-is}
-    o \texttt{-{}-referencia-is-libre}; con $^{57}$Fe y calibración de $\alpha$-Fe no se envía),
-    \texttt{-{}-anchura-min}, \texttt{-{}-pendiente}, \texttt{-{}-temperatura} o
-    \texttt{-{}-temperatura-libre} y \texttt{-{}-formula} (con los símbolos comprobados contra
-    \texttt{ELEMENTOS}).
+    o \texttt{-{}-referencia-is-libre}; con $^{57}$Fe y calibración de $\alpha$-Fe no se envía)
+    y \texttt{-{}-formula} (con los símbolos comprobados contra \texttt{ELEMENTOS}).
   \item \metodo{cambiarIsotopo()}: con otro isótopo cambia las referencias (\texttt{REFERENCIAS}
-    o \texttt{REFERENCIAS\_OTRAS}), la anchura por defecto y la nota de la referencia, y avisa a
-    los oyentes de \metodo{alCambiarIsotopo} (el texto del botón \emph{Verificar}).
+    o \texttt{REFERENCIAS\_OTRAS}) y la nota de la referencia, y avisa a los oyentes de
+    \metodo{alCambiarIsotopo} (el texto del botón \emph{Calibrar}).
   \item \metodo{actualizar()}: qué está activo según la calibración, la precisión y las casillas.
   \item \metodo{descripcionCalibracion()}, \metodo{getFormula()}, \metodo{getIsotopo()},
-    \metodo{setAnchuraCalibracion} (muestra la $\Gamma$ del $\alpha$-Fe de calibración).
+    \metodo{mostrarReferencia(usada)} (hace visible la referencia del IS tras calibrar).
 \end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{EditorComponentes}}
+
+\begin{ficha}
+Papel & Panel derecho de la ventana del espectro cargado: elegir una componente y modificarla,
+  como en Recoil, con el espectro recalculado por Nexus al momento. \\
+Estado & \texttt{motor}, \texttt{hilo} (un único hilo para hablar con él),
+  \texttt{pendiente} y \texttt{generacion} (cálculos en curso), \texttt{inicial} y
+  \texttt{estado} (\texttt{MotorEditor.Estado}), \texttt{comps} (cada componente: sus
+  valores de Nexus \texttt{v} y su estado físico: IS a $T_0$, $\theta_D$, spin, $T$ de orden,
+  campo de saturación, polvo, A2/A3, A+/A$-$, casillas «libre»), \texttt{modoFisico} y las
+  condiciones de la medida (\texttt{temperatura}, \texttt{campoExterno},
+  \texttt{anguloCampo}). \\
+Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
+  \clase{ControlesFisicos} (\metodo{leerPares} de los archivos de datos); lo crea
+  \clase{VentanaEspectroCargado}. \\
+\end{ficha}
+
+\begin{itemize}
+  \item \textbf{Mod Nexus}: campo, ángulo $\theta$ del campo (en el sextete el gradiente va
+    con él, para que el QS de Nexus siga siendo $2\varepsilon$), ángulo $\beta$ del gradiente
+    (doblete), «Isotrópico» y $f$ de la fase.
+  \item \textbf{Mod Physic}: temperatura, campo externo y su ángulo (de la medida: valen para
+    todas las componentes); $\theta_D$, spin, orden y $T$ de orden, campo de saturación (del
+    cristal de la componente); «Polvo», A2/A3 y A+/A$-$. \metodo{aplicarFisicos} los traduce a
+    Nexus con las fórmulas de \clase{ControlesFisicos}: $\mathrm{IS} = \mathrm{IS}(T_0) +
+    \delta_\mathrm{SOD}(T) - \delta_\mathrm{SOD}(T_0)$, $f(T)$ de Debye, campo interno de
+    Brillouin combinado con el externo.
+  \item \metodo{derivarFisicos} (al entrar en Mod Physic o cargar en él): elige los controles
+    físicos que reproducen los valores de Nexus a la temperatura actual, para que el cambio de
+    modo no cambie el espectro: $\theta_D$ por bisección para que $f(T)$ sea el $f$ actual, el
+    campo de saturación como $B/m(T)$, y las razones de áreas de los ángulos. El spin y la $T$
+    de orden salen de \archivo{MagnetismoMateriales.txt} por el material de Nexus de la fase;
+    si no está (o no da campo a esa temperatura) y la componente tiene campo, se suponen
+    $S = 5/2$ y 950\,K, y el panel lo avisa.
+  \item Comunes a los dos modos: IS (en Mod Physic, el de la temperatura del refinamiento),
+    QS o $2\varepsilon$, $\eta$, ensanchamiento (múltiplos de la anchura natural, el
+    \texttt{broadening} de Nexus), anchura de la distribución si la hay y espesor de la fase.
+  \item La clase interna \clase{Fila}: nombre, slider de 1000 pasos sobre un intervalo
+    alrededor del valor, campo de texto (acepta cualquier valor y amplía el intervalo) y,
+    en los parámetros ajustables, la casilla «libre».
+  \item Flujo completo: sección~\ref{sec:flujo-editor}.
+\end{itemize}
+
+%----------------------------------------------------------------------
+\subsection{\clase{MotorEditor}}
+
+El proceso \texttt{moss\_engine editor} y su protocolo. \metodo{iniciar} lo lanza en la carpeta
+de trabajo, desvía su salida de errores (los mensajes del motor y de Nexus) a la consola y
+espera \texttt{listo}. \metodo{cargar}, \metodo{calcular}, \metodo{ajustar} y \metodo{restaurar}
+envían una línea y leen hasta \texttt{fin}; una línea \texttt{error=} se convierte en
+\texttt{IOException}. \texttt{record}s: \texttt{Fase}, \texttt{Componente} (tipo, fase,
+peso y los valores de \texttt{CLAVES}), \texttt{Curvas} y \texttt{Estado}. Los métodos
+bloquean: se llaman solo desde el hilo del editor.
 
 %----------------------------------------------------------------------
 \subsection{\clase{VentanaRefinamiento}}
@@ -1586,7 +1700,8 @@ Gráfica de la verificación y del refinamiento: los datos en puntos grises, el 
 cada componente (o fase) con trazo discontinuo en el color de
 \metodo{GraficoSolapamiento.colorFase}. \metodo{setModelo(velocidades, modelo, escala)} multiplica
 el eje por la escala $k$ del candidato; con la escala desconocida y sin candidato, el eje queda en
-unidades medidas y el título lo dice.
+unidades medidas y el título lo dice. \metodo{setResaltado(i)} dibuja la componente $i$ (la que
+se edita) con trazo continuo y más grueso.
 
 %----------------------------------------------------------------------
 \subsection{\clase{TxT\_Reader}}
@@ -1632,6 +1747,10 @@ Habla con & Java (por argumentos, salida estándar, código de salida y archivos
     y llama a \metodo{iniciar(args)}, que no vuelve hasta que se cierra la ventana. El
     módulo se importa desde aquí para que PyInstaller genere un único ejecutable con los dos
     programas.
+  \item[\metodo{comando\_verificar}, \metodo{comando\_refinar}, \metodo{comando\_comparar},
+    \metodo{comando\_editor}.] Importan \archivo{analisis.py}, \archivo{refinar.py} o
+    \archivo{editor.py} y les pasan los argumentos (los comunes, en
+    \metodo{argumentos\_verificar}).
   \item[Línea 196, \metodo{comando\_listar(args)}.] Ver más abajo.
   \item[Línea 257, \metodo{main()}.] Define los cuatro subparsers de argparse, cada uno con
     \metodo{set\_defaults(func=\ldots)}; comprueba que \texttt{velocidad\_min <
@@ -1945,6 +2064,19 @@ libres, uno puede crecer sin límite y anular a los demás (sus parámetros deja
 Por la misma razón cada componente sin identificar va en su propia capa.
 \end{cuidado}
 
+\subsection{\archivo{editor.py}: el editor de componentes}
+
+Subcomando \texttt{editor}: un proceso permanente (\metodo{comando\_editor}). Antes de nada
+duplica la salida estándar para el protocolo y desvía la original a la salida de errores, porque
+Nexus escribe sus mensajes de ajuste desde C++ y se mezclarían con las respuestas. La clase
+\clase{Editor} prepara el espectro y lo descompone una vez (\texttt{\_\_init\_\_}); luego
+atiende \texttt{cargar} (verifica y refina un candidato), \texttt{calcular} (\metodo{construir}
+las capas con los valores recibidos y \metodo{curvas}), \texttt{ajustar} (las variables
+pedidas, con los intervalos de \texttt{AJUSTABLES}, más la escala y el fondo) y
+\texttt{restaurar}. Cada componente llega como \texttt{clave=valor,\ldots} con las claves de
+\texttt{CLAVES}; el espesor y $f$ se toman de la primera componente de cada fase. Un error en
+una petición se responde con \texttt{error=} y el proceso sigue.
+
 \subsection{\archivo{fisica.py}: modelos físicos}
 
 Las fórmulas de Debye (\metodo{lamb\_moessbauer}, \metodo{doppler\_segundo\_orden}), Brillouin
@@ -1956,7 +2088,7 @@ copiadas), \archivo{analisis.py} y \archivo{refinar.py}. Son las mismas que
 
 \subsection{\archivo{tests/test\_analisis.py}: pruebas}
 
-39 pruebas con pytest (sección~\ref{sec:pruebas}). Las funciones auxiliares
+40 pruebas con pytest (sección~\ref{sec:pruebas}). Las funciones auxiliares
 \metodo{analizar}, \metodo{cuentas} (espectro con el modelo rápido y ruido de Poisson),
 \metodo{espectro\_nexus} (calculado con Nexus, independiente del modelo rápido),
 \metodo{componentes\_de} (los sitios de una huella a una temperatura) y \metodo{huella}
@@ -2480,6 +2612,11 @@ Otros isótopos & \archivo{analisis.py}, \archivo{refinar.py}, \archivo{NuclearI
   & Transiciones $1/2\rightarrow3/2$ con sus factores $g$; huellas de $^{119}$Sn. \\
 Comparación & \archivo{refinar.py} (\texttt{comparar}), \clase{VentanaRefinamiento}
   & Refina los mejores candidatos y los ordena por el BIC del ajuste completo. \\
+Editor de componentes & \archivo{editor.py}, \clase{EditorComponentes}, \clase{MotorEditor}
+  (nuevos), \clase{PanelDatosExperimentales}, \clase{VentanaEspectroCargado}
+  & \emph{Verificar} pasa a \emph{Calibrar}; el panel izquierdo se queda con la calibración y la
+  fórmula (la referencia del IS aparece tras calibrar); cada componente se modifica en Mod Nexus
+  o Mod Physic con el espectro recalculado al momento, y se ajusta lo marcado como libre. \\
 Biblioteca revisada & \archivo{HuellasMateriales.txt}, \archivo{fisica.py} (Kuz'min)
   & Valores del Mössbauer Mineral Handbook; maghemita y goethita. \\
 \bottomrule
@@ -2653,8 +2790,8 @@ QS en \texttt{INTERVALOS\_ISOTOPO} y su material genérico en \texttt{MATERIAL\_
 \section{Pruebas y verificación}
 
 \label{sec:pruebas}
-\textbf{Pruebas automáticas del análisis.} \archivo{python/tests/test\_analisis.py} tiene 39
-pruebas (unos 40\,s):
+\textbf{Pruebas automáticas del análisis.} \archivo{python/tests/test\_analisis.py} tiene 40
+pruebas (unos 50\,s):
 \begin{lstlisting}[language=bash]
 cd ~/NetBeansProjects/Interactive_Moss
 ~/anaconda3/bin/python -m pytest python/tests -q
@@ -2664,9 +2801,19 @@ MOSS_ESPECTROS="/ruta/a/los/espectros" ~/anaconda3/bin/python -m pytest python/t
 Cubren la calibración con $\alpha$-Fe (con una no linealidad simulada), el plegado por
 simetría, las incertidumbres, la referencia, la escala y la temperatura libres, el filtro por
 fórmula, la razón de áreas, las huellas a otra temperatura (con los datos del Mössbauer Mineral
-Handbook), las distribuciones, los isótopos ($^{119}$Sn), el refinamiento y la comparación.
+Handbook), las distribuciones, los isótopos ($^{119}$Sn), el refinamiento, la comparación y el
+protocolo del editor de componentes (cargar, recalcular con un IS cambiado, ajustarlo y
+restaurar).
 Los espectros de prueba se calculan con Nexus, de forma independiente del modelo rápido. Las
 que necesitan Nexus se saltan si no está instalado.
+
+\textbf{Editor de componentes en la interfaz.} Con un arnés que maneja la ventana real en
+\texttt{xvfb} (un espectro simulado de hematita y magnetita, y la $\beta$-hematina calibrada con
+$\alpha$-Fe): carga del candidato refinado en 4 a 10\,s (arranque del motor, descomposición y
+refinamiento), 30 movimientos seguidos de un slider atendidos en 1\,s, el paso a Mod Physic
+no cambia el $\chi^2$, la temperatura a 600\,K y de vuelta a 295\,K deja el mismo $\chi^2$,
+\emph{Ajustar libres} recupera el IS y \emph{Restaurar} el $\chi^2$ del refinamiento. Al cerrar la
+ventana no queda ningún proceso del motor.
 
 \textbf{Comprobaciones manuales de la simulación.} No hay pruebas automáticas de la parte de
 simulación (Java y el subcomando \texttt{espectro}). Las comprobaciones hechas en la revisión fueron:
