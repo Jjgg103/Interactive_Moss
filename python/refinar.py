@@ -31,6 +31,21 @@ def isotopo_nexus():
     return getattr(nx.lib.moessbauer, analisis.ISO.nombre)
 
 
+def abundancia_natural(iso):
+    """Abundancia natural del isótopo (0 a 1). Nexus 2.0 la da en el isótopo; Nexus 1.2 (el de
+    Windows) no, pero sí en los materiales de su biblioteca: se toma la del elemento puro (el
+    material con el nombre del elemento, p. ej. «Fe» o «Sn»)."""
+    import nexus as nx
+
+    if hasattr(iso, "natural_abundance"):
+        return iso.natural_abundance
+    elemento = iso.element
+    material = getattr(nx.lib.material, elemento, None)
+    if material is None:
+        raise AttributeError(f"no se conoce la abundancia natural de {elemento}")
+    return material.abundance.value
+
+
 def material_generico():
     nombre = analisis.ISO.nombre
     return MATERIAL_GENERICO.get(nombre, re.sub(r"\d.*", "", nombre))
@@ -56,7 +71,7 @@ def material_nexus(mat, temperatura):
     if mat is not None and mat.get("formula") and mat.get("densidad"):
         f = lamb_moessbauer(temperatura, mat["debye"], iso.energy, iso.mass)
         return nx.Material(composition=composicion(mat["formula"]), density=mat["densidad"],
-                           isotope=iso, abundance=iso.natural_abundance, lamb_moessbauer=f), True
+                           isotope=iso, abundance=abundancia_natural(iso), lamb_moessbauer=f), True
     generico = material_generico()
     if not hasattr(nx.lib.material, generico):
         raise SystemExit(f"refinar: Nexus no tiene un material de {analisis.ISO.nombre} para los componentes sin identificar")

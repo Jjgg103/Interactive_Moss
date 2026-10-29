@@ -272,7 +272,8 @@ def comando_listar(args):
             try:
                 g_g, g_e = isotopo.gfactor_ground.value, isotopo.gfactor_excited.value
                 anchura = 299792458e3 * isotopo.gamma / isotopo.energy
-                abundancia = isotopo.natural_abundance
+                from refinar import abundancia_natural
+                abundancia = abundancia_natural(isotopo)
             except AttributeError:
                 continue   # versión de Nexus sin estos datos
             f.write(f"{nombre}={g_g!r};{g_e!r};{anchura!r};{abundancia!r}\n")
