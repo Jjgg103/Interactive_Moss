@@ -75,6 +75,14 @@ jar --create --file "$ENTRADA/$NOMBRE.jar" \
     -C "$BUILD/clases" .
 
 echo "==> [3/3] Aplicación autónoma (jpackage, tipo $TIPO)"
+# El Java incluido se crea aparte para quitarle los símbolos de depuración nativos (*.debuginfo):
+# algunos JDK de distribución (Debian 25.0.5) los traen, jlink los copia y el Java incluido pasa
+# de ~90 MB a ~820 MB
+RUNTIME="$BUILD/runtime"
+rm -rf "$RUNTIME"
+jlink --add-modules java.desktop --strip-native-commands --strip-debug --no-man-pages \
+    --no-header-files --output "$RUNTIME"
+find "$RUNTIME" -name '*.debuginfo' -delete
 jpackage --type "$TIPO" \
     --name "$NOMBRE" \
     --app-version "$VERSION" \
@@ -82,7 +90,7 @@ jpackage --type "$TIPO" \
     --input "$ENTRADA" \
     --main-jar "$NOMBRE.jar" \
     --main-class com.mycompany.interactive_moss.Interactive_Moss \
-    --add-modules java.desktop \
+    --runtime-image "$RUNTIME" \
     --dest "$DIST" \
     $( [ "$TIPO" != "app-image" ] && echo "--linux-shortcut --linux-menu-group Education" )
 
