@@ -2074,6 +2074,8 @@ verificación; \metodo{construir\_fases} hace una fase por material del candidat
 componente sin identificar; \metodo{material\_nexus} toma el material de la biblioteca de Nexus,
 o lo construye con \metodo{composicion(formula)} y la densidad de la huella, o usa
 \metodo{material\_generico} (Fe$_2$O$_3$ para $^{57}$Fe, SnO$_2$ para $^{119}$Sn);
+\metodo{abundancia\_natural} da la abundancia del isótopo (Nexus 2.0 la tiene en el isótopo;
+Nexus 1.2.0, el de Windows, no, y se toma la del material del elemento puro de su biblioteca);
 \metodo{orientacion} pasa la textura a ángulos de Nexus; \metodo{sitio\_nexus} crea el
 \texttt{nx.Hyperfine} con los parámetros que se ajustan y sus límites. \metodo{refinar} escala
 los espesores a la absorción de los datos, ajusta, y calcula fracciones, errores, curvas y
@@ -2533,8 +2535,16 @@ Los dos scripts siguen tres pasos:
     genera \texttt{listar}).
   \item \textbf{Interfaz}: \texttt{javac -{}-release 25} y \texttt{jar}.
   \item \textbf{jpackage}: une el \archivo{.jar}, la carpeta \archivo{motor/}, la
-    carpeta \archivo{python/} con los datos y un Java propio (\texttt{java.desktop}).
+    carpeta \archivo{python/} con los datos y un Java propio (\texttt{java.desktop}). En Linux
+    ese Java se crea antes con \texttt{jlink} en \archivo{build/runtime}, se le borran los
+    \archivo{*.debuginfo} y se pasa con \texttt{-{}-runtime-image}: el JDK 25.0.5 de Debian
+    trae los símbolos de depuración (740\,MB solo los de la JVM), \texttt{jlink} los copia y la
+    opción \texttt{-{}-strip-native-debug-symbols} no los quita con ese JDK.
 \end{enumerate}
+
+La versión (por defecto 1.1.0) se cambia con \texttt{VERSION=} (Linux) o \texttt{-Version}
+(Windows). Hay que subirla en cada instalador nuevo: el de Windows calcula su código de
+producto a partir del nombre y la versión, y con la misma versión instalada no hace nada.
 
 \begin{table}[H]
 \centering
@@ -2643,6 +2653,14 @@ Editor de componentes & \archivo{editor.py}, \clase{EditorComponentes}, \clase{M
   o Mod Physic con el espectro recalculado al momento, y se ajusta lo marcado como libre. \\
 Biblioteca revisada & \archivo{HuellasMateriales.txt}, \archivo{fisica.py} (Kuz'min)
   & Valores del Mössbauer Mineral Handbook; maghemita y goethita. \\
+Añadir componentes & \archivo{editor.py} (\texttt{anadir}, \texttt{quitar}),
+  \clase{PanelDatosExperimentales}, \clase{EditorComponentes}, \clase{MotorEditor}
+  & Componentes que no estaban en el ajuste, en una fase propia de material genérico, editables
+  como las demás. \\
+Versión 1.1.0 & \archivo{refinar.py} (\metodo{abundancia\_natural}), \archivo{moss\_engine.py},
+  scripts de empaquetado
+  & Nexus 1.2.0 no tiene \texttt{natural\_abundance} en el isótopo; el Java incluido en Linux,
+  sin símbolos de depuración. Instaladores 1.1.0 generados y probados. \\
 \bottomrule
 \end{longtable}
 
@@ -2889,13 +2907,13 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
 %======================================================================
 \section{Problemas conocidos y pendientes}
 \begin{itemize}
-  \item Los instaladores de \archivo{dist/} son anteriores a todas las mejoras de la revisión,
-    incluido el análisis de espectros.
-    Al regenerarlos hay que subir la versión (\texttt{-Version}) para que el instalador de
-    Windows actualice una instalación existente.
-  \item No se ha comprobado que \texttt{nexus.theory.\allowbreak LambMoessbauerDebye} exista en
-    Nexus 1.2.0 (Windows). Si no existe, \texttt{listar} fallará al generar
-    \archivo{DebyeMateriales.txt}.
+  \item Los instaladores 1.1.0 de \archivo{dist/} (29 de octubre: \archivo{.deb} de 91\,MB y
+    \archivo{.exe} de 107\,MB) incluyen todo lo anterior. El de Windows se probó en una máquina
+    virtual con Windows 10 instalándolo encima de la 1.0.0 (la actualiza): el motor, la ventana
+    (calibrar y añadir, editar y quitar componentes) y el lanzador funcionan. No está firmado:
+    Windows avisa de un editor desconocido. Un instalador nuevo necesita otra versión.
+  \item \texttt{listar} funciona con Nexus 1.2.0 (el build de Windows lo ejecuta y se detiene si
+    falla), incluido \texttt{nexus.theory.\allowbreak LambMoessbauerDebye}.
   \item Modelos físicos aproximados: campo medio, un sitio por material, spin-flop
     simple y sin campo inducido en paramagnéticos. En ferrimagnéticos el campo externo se
     resta siempre, pero en el sitio A de la magnetita debería sumarse.
