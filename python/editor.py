@@ -10,7 +10,11 @@
 #   cargar <modelo> <hipotesis>    refina con Nexus el candidato (0 = ninguno) y responde el estado
 #   calcular <c1> <c2> ...         recalcula con los parámetros de cada componente y responde las curvas
 #   ajustar <libres> <c1> <c2> ... ajusta con Nexus los parámetros libres y responde el estado
-#   restaurar                      vuelve al refinamiento del último candidato cargado
+#   anadir <tipo> <is> <qs> <campo> <c1> ... <cn>
+#                                  añade una componente (singlete, doblete, sextete o *_dist) en una
+#                                  fase nueva de material genérico y responde el estado
+#   quitar <i> <c1> ... <cn>       quita la componente i (desde 0), solo si se añadió con "anadir"
+#   restaurar                      vuelve al refinamiento del último candidato cargado (sin las añadidas)
 #   salir
 # Cada componente va como "clave=valor,clave=valor..." (ver CLAVES) en el orden de la descomposición;
 # <libres> es "i:clave,i:clave..." (componente desde 0) o "-".
@@ -37,6 +41,11 @@ AJUSTABLES = {
     "ens": lambda x: (0.5, max(3 * x, 5.0)),
     "espesor": lambda x: (0.1, 1e6),
 }
+TIPOS = ("singlete", "doblete", "sextete", "doblete_dist", "sextete_dist")
+# Anchura inicial de la distribución de una componente añadida: en mm/s (QS) o en T (campo)
+SIGMA_ANADIDA = {"doblete_dist": 0.2, "sextete_dist": 2.0}
+# Espesor inicial de la fase de una componente añadida, respecto a la mediana de las demás fases
+ESPESOR_ANADIDA = 0.25
 
 
 class Editor:
@@ -88,13 +97,75 @@ class Editor:
                      "fondo": r["fondo"], "parametros": r["parametros"], "r": r}
         self.estado = [estado[i] for i in range(len(m.tipos))]
         self.inicial = ([dict(p) for p in self.estado], r["scaling"], r["background"])
+        self.originales = (len(m.tipos), len(r["fases"]))
         self.escribir_estado({})
 
     def restaurar(self):
         if self.base is None:
             raise ValueError("no hay ningún modelo cargado")
         estado, self.base["scaling"], self.base["background"] = self.inicial
+        # Sin las componentes añadidas (cada una es la última de su fase propia, al final)
+        n, nf = self.originales
+        b = self.base
+        del b["tipos"][n:], b["fases"][nf:]
+        for i in list(b["fase_de"]):
+            if i >= n:
+                del b["fase_de"][i], b["peso"][i]
         self.estado = [dict(p) for p in estado]
+        self.escribir_estado({})
+
+    def anadir(self, tipo, valores, tokens):
+        """Una componente nueva en una fase propia con el material genérico (como las sin
+        identificar del refinamiento): así su cantidad sale de su espesor y no cambia los pesos
+        de las demás."""
+        import nexus as nx
+
+        if tipo not in TIPOS:
+            raise ValueError(f"tipo de componente desconocido «{tipo}»")
+        self.estado = self.leer_componentes(tokens)
+        b = self.base
+        isomer, qs, campo = (float(x) for x in valores)
+        base = tipo.replace("_dist", "")
+        material = nx.Material.Template(getattr(nx.lib.material, refinar.material_generico()))
+        material.hyperfine_sites = []
+        i, j = len(b["tipos"]), len(b["fases"])
+        numero = i - self.originales[0] + 1
+        b["fases"].append({"nombre": f"añadida ({numero})", "nexus": "-", "material": material, "fiable": False,
+                           "componentes": [i]})
+        b["tipos"].append(tipo)
+        b["fase_de"][i], b["peso"][i] = j, 1.0
+        espesores = [self.estado[k]["espesor"] for k in range(i)]
+        self.estado.append({"is": isomer, "qs": qs if base != "singlete" else 0.0,
+                            "campo": max(campo, 0.0) if base == "sextete" else 0.0, "theta": 0.0, "beta": 0.0,
+                            "iso": 1.0, "eta": 0.0,
+                            "ens": float(np.median([p["ens"] for p in self.estado])) if self.estado else 1.0,
+                            "sigma": SIGMA_ANADIDA.get(tipo, 0.0),
+                            "espesor": ESPESOR_ANADIDA * float(np.median(espesores)) if espesores else 100.0,
+                            "f": lamb(material)})
+        # La capa nueva absorbe también fuera de resonancia (absorción electrónica): la escala se
+        # corrige para que la línea base no baje al añadirla
+        b["scaling"] /= self.transmision_fuera(i)
+        self.escribir_estado({})
+
+    def quitar(self, i, tokens):
+        if not self.originales[0] <= i < len(self.base["tipos"]):
+            raise ValueError("solo se pueden quitar las componentes añadidas")
+        self.estado = self.leer_componentes(tokens)
+        b = self.base
+        b["scaling"] *= self.transmision_fuera(i)
+        j = b["fase_de"][i]
+        del b["tipos"][i], b["fases"][j], self.estado[i]
+        # Las de después bajan un puesto (y su fase también: cada añadida tiene la suya)
+        fase_de, peso = {}, {}
+        for k in sorted(b["fase_de"]):
+            if k == i:
+                continue
+            nuevo = k - 1 if k > i else k
+            fase_de[nuevo] = b["fase_de"][k] - 1 if b["fase_de"][k] > j else b["fase_de"][k]
+            peso[nuevo] = b["peso"][k]
+        b["fase_de"], b["peso"] = fase_de, peso
+        for k in range(self.originales[0], len(b["tipos"])):
+            b["fases"][b["fase_de"][k]]["componentes"] = [k]
         self.escribir_estado({})
 
     def calcular(self, tokens):
@@ -192,6 +263,15 @@ class Editor:
             capas.append(nx.Layer(material=mat, thickness=max(self.estado[indices[0]]["espesor"], 0.01)))
         return capas, sitios
 
+    def transmision_fuera(self, i):
+        """Transmisión, lejos de las líneas, de la capa de la componente añadida i (sola en su fase)."""
+        import nexus as nx
+
+        mat = nx.Material.Template(self.base["fases"][self.base["fase_de"][i]]["material"])
+        mat.hyperfine_sites = [self.sitio(i, 1.0)]
+        capa = nx.Layer(material=mat, thickness=max(self.estado[i]["espesor"], 0.01))
+        return float(refinar.calcular([capa], np.array([-1000.0, 1000.0])).max())
+
     def experimento(self, capas):
         import nexus as nx
         return nx.Experiment(beam=nx.Beam(polarization=0), objects=[nx.Sample(layers=capas)],
@@ -288,6 +368,10 @@ def comando_editor(args):
                 editor.cargar(int(resto[0]), int(resto[1]))
             elif orden == "calcular":
                 editor.calcular(resto)
+            elif orden == "anadir":
+                editor.anadir(resto[0], resto[1:4], resto[4:])
+            elif orden == "quitar":
+                editor.quitar(int(resto[0]), resto[1:])
             elif orden == "restaurar":
                 editor.restaurar()
             elif orden == "ajustar":

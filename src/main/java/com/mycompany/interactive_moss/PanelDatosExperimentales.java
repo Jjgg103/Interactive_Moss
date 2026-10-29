@@ -32,6 +32,9 @@ import javax.swing.filechooser.FileNameExtensionFilter;
  * aparece tras calibrar, con la que se usó, y se puede cambiar para volver a calibrar. La anchura
  * de las líneas y la pendiente de la línea base se ajustan siempre, y la temperatura de la medida
  * es la ambiente (en el editor de componentes, «Mod Physic», se puede cambiar).
+ *
+ * Tras calibrar aparece también «Añadir componente»: una componente que no estaba en el ajuste
+ * pasa al espectro calibrado y se edita en el editor de componentes.
  */
 public class PanelDatosExperimentales extends JPanel {
     /** Referencia del IS: lo que hay que sumar al IS medido para tenerlo respecto al α-Fe (mm/s). */
@@ -104,6 +107,33 @@ public class PanelDatosExperimentales extends JPanel {
     private final JPanel panelReferencia = new JPanel(new GridBagLayout());
 
     private final JTextField txtFormula = new JTextField(14);
+
+    /** Lo que hace «Añadir al espectro»: tipo del motor (singlete, doblete_dist...), IS, QS o 2ε y campo. */
+    public interface AnadirComponente {
+        void anadir(String tipo, double is, double qs, double campo);
+    }
+    private record TipoComponente(String nombre, String clave) {
+        @Override public String toString() { return nombre; }
+    }
+    private static final TipoComponente[] TIPOS = {
+        new TipoComponente("Singlete", "singlete"),
+        new TipoComponente("Doblete", "doblete"),
+        new TipoComponente("Sextete", "sextete"),
+        new TipoComponente("Doblete (distribución de QS)", "doblete_dist"),
+        new TipoComponente("Sextete (distribución de campo)", "sextete_dist"),
+    };
+    private final JComboBox<TipoComponente> comboTipo = new JComboBox<>(TIPOS);
+    private final JTextField txtIsNueva = campo("0.300");
+    private final JTextField txtQsNueva = campo("0.700");
+    private final JTextField txtCampoNueva = campo("33.0");
+    private final JLabel lblQsNueva = new JLabel("QS");
+    private final JLabel lblCampoNueva = new JLabel("B");
+    private final JButton botonAnadirComp = new JButton("Añadir al espectro");
+    private final JLabel lblAnadirEspera = new JLabel("<html><small>Disponible cuando el editor de componentes "
+            + "tenga el candidato refinado con Nexus.</small></html>");
+    // Oculto hasta la primera calibración, como la referencia del IS
+    private final JPanel panelAnadir = new JPanel(new GridBagLayout());
+    private AnadirComponente alAnadir = (t, i, q, c) -> { };
 
     public PanelDatosExperimentales(File espectro, boolean porCanal) {
         super(new GridBagLayout());
@@ -192,6 +222,31 @@ public class PanelDatosExperimentales extends JPanel {
         fila(g, sangria(txtFormula));
         nota(g, "Opcional, p. ej. «Fe2O3» o «Fe, O, C». Descarta los materiales con elementos que la "
                 + "muestra no tiene. Muy útil sin calibración.");
+
+        // ---- Añadir componente (en su propio panel, que aparece tras calibrar)
+        GridBagConstraints ga = (GridBagConstraints) g.clone();
+        ga.gridy = 0;
+        ga.insets = new Insets(2, 0, 2, 0);
+        titulo(panelAnadir, ga, "Añadir componente");
+        nota(panelAnadir, ga, "Una componente que no está en el ajuste. Va en una fase propia (material genérico) "
+                + "y se edita en el panel de la derecha.");
+        fila(panelAnadir, ga, sangria(comboTipo));
+        fila(panelAnadir, ga, sangria(etiqueta("IS"), txtIsNueva, new JLabel("mm/s")));
+        fila(panelAnadir, ga, sangria(lblQsNueva, txtQsNueva, new JLabel("mm/s")));
+        fila(panelAnadir, ga, sangria(lblCampoNueva, txtCampoNueva, new JLabel("T")));
+        fila(panelAnadir, ga, sangria(botonAnadirComp));
+        fila(panelAnadir, ga, lblAnadirEspera);
+        lblQsNueva.setPreferredSize(etiqueta("IS").getPreferredSize());
+        lblCampoNueva.setPreferredSize(etiqueta("IS").getPreferredSize());
+        txtIsNueva.setToolTipText("Desplazamiento isomérico en la escala calibrada (respecto a la referencia del IS)");
+        txtQsNueva.setToolTipText("Desdoblamiento cuadrupolar (en el sextete, 2ε)");
+        txtCampoNueva.setToolTipText("Campo hiperfino");
+        botonAnadirComp.setToolTipText("Añade la componente al espectro calibrado y la elige en el editor de componentes");
+        comboTipo.addActionListener(e -> actualizarAnadir());
+        botonAnadirComp.addActionListener(e -> anadirComponente());
+        panelAnadir.setVisible(false);
+        fila(g, panelAnadir);
+        actualizarAnadir();
 
         // Relleno para que todo quede arriba
         g.weighty = 1;
@@ -300,6 +355,54 @@ public class PanelDatosExperimentales extends JPanel {
         lblReferenciaUsada.setText("<html><div style='width:200px'><small>" + usada + "</small></div></html>");
         panelReferencia.setVisible(true);
         revalidate();
+    }
+
+    /** Lo que se hace al pulsar «Añadir al espectro». */
+    public void alAnadirComponente(AnadirComponente a) {
+        alAnadir = a;
+    }
+
+    /**
+     * Muestra «Añadir componente» (tras calibrar); se puede usar si el editor de componentes tiene
+     * un modelo cargado.
+     */
+    public void habilitarAnadir(boolean disponible) {
+        panelAnadir.setVisible(true);
+        botonAnadirComp.setEnabled(disponible);
+        lblAnadirEspera.setVisible(!disponible);
+        revalidate();
+    }
+
+    // Los campos que usa el tipo elegido: QS en dobletes y sextetes (2ε), campo en sextetes
+    private void actualizarAnadir() {
+        String tipo = ((TipoComponente) comboTipo.getSelectedItem()).clave();
+        boolean sextete = tipo.startsWith("sextete");
+        lblQsNueva.setText(sextete ? "2ε" : "QS");
+        txtQsNueva.getParent().setVisible(!tipo.equals("singlete"));
+        txtCampoNueva.getParent().setVisible(sextete);
+        if (sextete && txtQsNueva.getText().trim().equals("0.700")) txtQsNueva.setText("0.000");
+        else if (!sextete && txtQsNueva.getText().trim().equals("0.000")) txtQsNueva.setText("0.700");
+        revalidate();
+    }
+
+    private void anadirComponente() {
+        String tipo = ((TipoComponente) comboTipo.getSelectedItem()).clave();
+        try {
+            double is = numero(txtIsNueva, "IS");
+            double qs = tipo.equals("singlete") ? 0.0 : numero(txtQsNueva, tipo.startsWith("sextete") ? "2ε" : "QS");
+            double campo = tipo.startsWith("sextete") ? numero(txtCampoNueva, "Campo") : 0.0;
+            if (tipo.startsWith("sextete") && campo <= 0) throw new IllegalArgumentException("El campo debe ser positivo.");
+            alAnadir.anadir(tipo, is, qs, campo);
+        } catch (IllegalArgumentException ex) {
+            javax.swing.JOptionPane.showMessageDialog(this, ex.getMessage(), "Añadir componente",
+                    javax.swing.JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private static JLabel etiqueta(String texto) {
+        JLabel l = new JLabel(texto);
+        l.setPreferredSize(new java.awt.Dimension(22, l.getPreferredSize().height));
+        return l;
     }
 
     /** Descripción corta de la calibración elegida. */

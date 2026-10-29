@@ -854,7 +854,20 @@ gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
     componentes (IS, QS, $\eta$, ensanchamiento, espesor y, en Mod Nexus, el campo). El motor
     las marca como variables de \texttt{nx.Fit} (con la escala y el fondo) y responde el estado
     con los errores (\texttt{error\_ajuste}). \emph{Restaurar} envía \texttt{restaurar}: vuelve
-    al refinamiento, también la escala y el fondo.
+    al refinamiento, también la escala y el fondo, y quita las componentes añadidas.
+  \item \emph{Añadir al espectro} (panel izquierdo, \clase{PanelDatosExperimentales}, visible
+    tras calibrar y activo cuando el editor tiene un modelo: aviso \metodo{alCambiarModelo})
+    llama a \metodo{EditorComponentes.anadir}, que envía \texttt{anadir tipo IS QS campo} con
+    los valores actuales de las demás. \metodo{Editor.anadir} crea una fase nueva, «añadida
+    ($n$)», con el material genérico y peso 1 (así no cambia los pesos de las otras); el
+    ensanchamiento es la mediana del de las demás, el espesor un 25\,\% de la mediana de los
+    suyos y $f$ el del material. La escala del ajuste se divide por la transmisión de la
+    capa nueva lejos de las líneas (\metodo{transmision\_fuera}): su absorción electrónica no
+    baja la línea base. \emph{Quitar componente} (solo en las añadidas) envía
+    \texttt{quitar i}. Mientras tanto \texttt{cambiandoComponentes} detiene los recálculos (el
+    motor espera otro número de componentes); al terminar, \metodo{aplicarComponentes} añade o
+    quita la \clase{Comp} (las demás conservan sus casillas y sus controles físicos), la elige
+    y envía lo cambiado entretanto.
   \item Al cerrar la ventana, \metodo{cerrar} envía \texttt{salir}. Si Java termina sin
     hacerlo, el motor acaba solo al cerrarse su entrada estándar.
 \end{enumerate}
@@ -1649,6 +1662,9 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
   \item La clase interna \clase{Fila}: nombre, slider de 1000 pasos sobre un intervalo
     alrededor del valor, campo de texto (acepta cualquier valor y amplía el intervalo) y,
     en los parámetros ajustables, la casilla «libre».
+  \item Componentes añadidas: las de índice \texttt{originales} o mayor; solo ellas muestran
+    \emph{Quitar componente}. En Mod Physic, sus controles físicos se derivan al añadirlas
+    (\metodo{derivarFisicos}, sin tocar el campo externo de la medida).
   \item Flujo completo: sección~\ref{sec:flujo-editor}.
 \end{itemize}
 
@@ -1657,7 +1673,7 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
 
 El proceso \texttt{moss\_engine editor} y su protocolo. \metodo{iniciar} lo lanza en la carpeta
 de trabajo, desvía su salida de errores (los mensajes del motor y de Nexus) a la consola y
-espera \texttt{listo}. \metodo{cargar}, \metodo{calcular}, \metodo{ajustar} y \metodo{restaurar}
+espera \texttt{listo}. \metodo{cargar}, \metodo{calcular}, \metodo{ajustar}, \metodo{anadir}, \metodo{quitar} y \metodo{restaurar}
 envían una línea y leen hasta \texttt{fin}; una línea \texttt{error=} se convierte en
 \texttt{IOException}. \texttt{record}s: \texttt{Fase}, \texttt{Componente} (tipo, fase,
 peso y los valores de \texttt{CLAVES}), \texttt{Curvas} y \texttt{Estado}. Los métodos
@@ -2078,8 +2094,10 @@ Nexus escribe sus mensajes de ajuste desde C++ y se mezclarían con las respuest
 \clase{Editor} prepara el espectro y lo descompone una vez (\texttt{\_\_init\_\_}); luego
 atiende \texttt{cargar} (verifica y refina un candidato), \texttt{calcular} (\metodo{construir}
 las capas con los valores recibidos y \metodo{curvas}), \texttt{ajustar} (las variables
-pedidas, con los intervalos de \texttt{AJUSTABLES}, más la escala y el fondo) y
-\texttt{restaurar}. Cada componente llega como \texttt{clave=valor,\ldots} con las claves de
+pedidas, con los intervalos de \texttt{AJUSTABLES}, más la escala y el fondo), \texttt{anadir}
+(una componente nueva de \texttt{TIPOS} en una fase propia de material genérico),
+\texttt{quitar} (solo las añadidas) y \texttt{restaurar} (también quita las añadidas, que van
+siempre al final: \texttt{originales} guarda cuántas componentes y fases tenía el refinamiento). Cada componente llega como \texttt{clave=valor,\ldots} con las claves de
 \texttt{CLAVES}; el espesor y $f$ se toman de la primera componente de cada fase. Un error en
 una petición se responde con \texttt{error=} y el proceso sigue.
 
@@ -2808,8 +2826,8 @@ Cubren la calibración con $\alpha$-Fe (con una no linealidad simulada), el pleg
 simetría, las incertidumbres, la referencia, la escala y la temperatura libres, el filtro por
 fórmula, la razón de áreas, las huellas a otra temperatura (con los datos del Mössbauer Mineral
 Handbook), las distribuciones, los isótopos ($^{119}$Sn), el refinamiento, la comparación y el
-protocolo del editor de componentes (cargar, recalcular con un IS cambiado, ajustarlo y
-restaurar).
+protocolo del editor de componentes (cargar, recalcular con un IS cambiado, ajustarlo, añadir
+y quitar una componente y restaurar).
 Los espectros de prueba se calculan con Nexus, de forma independiente del modelo rápido. Las
 que necesitan Nexus se saltan si no está instalado.
 

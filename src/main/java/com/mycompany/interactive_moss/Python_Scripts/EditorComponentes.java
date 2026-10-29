@@ -49,6 +49,9 @@ import javax.swing.SwingUtilities;
  *   que da el campo actual).
  * IS, QS, η, ensanchamiento, distribución y espesor son comunes a los dos modos. Los parámetros
  * marcados como «libre» se pueden ajustar con Nexus desde los valores puestos a mano.
+ *
+ * Se pueden añadir componentes que no estaban en el ajuste (anadir, desde el panel de datos
+ * experimentales): cada una va en una fase propia de material genérico y se edita como las demás.
  */
 public class EditorComponentes extends JPanel {
     private static final int IS = 0, QS = 1, CAMPO = 2, THETA = 3, BETA = 4, ISO = 5, ETA = 6, ENS = 7, SIGMA = 8,
@@ -111,8 +114,9 @@ public class EditorComponentes extends JPanel {
 
     private MotorEditor.Estado inicial, estado;
     private final List<Comp> comps = new ArrayList<>();
-    private int seleccion;
-    private boolean modoFisico, cargando;
+    private int seleccion, originales;   // originales: las del refinamiento; las de después, añadidas
+    private boolean modoFisico, cargando, cambiandoComponentes;
+    private final List<Runnable> alCambiarModelo = new ArrayList<>();
     private double temperatura, temperaturaRef, campoExterno, anguloCampo;
 
     // ---- Controles
@@ -121,6 +125,7 @@ public class EditorComponentes extends JPanel {
     private final JComboBox<String> comboComp = new JComboBox<>();
     private final JLabel lblFase = new JLabel();
     private final JLabel lblForma = new JLabel(" ");
+    private final JButton botonQuitar = new JButton("Quitar componente");
     private final JRadioButton radioNexus = new JRadioButton("Mod Nexus", true);
     private final JRadioButton radioFisico = new JRadioButton("Mod Physic");
     private final Fila filaIs = new Fila("IS", "mm/s", "%.3f", "is");
@@ -190,6 +195,9 @@ public class EditorComponentes extends JPanel {
         izquierda(contenido, comboComp);
         izquierda(contenido, lblFase);
         izquierda(contenido, lblForma);
+        botonQuitar.setToolTipText("Quita del espectro esta componente añadida");
+        botonQuitar.addActionListener(e -> quitar());
+        izquierda(contenido, botonQuitar);
         ButtonGroup modos = new ButtonGroup();
         modos.add(radioNexus);
         modos.add(radioFisico);
@@ -242,7 +250,7 @@ public class EditorComponentes extends JPanel {
 
         botonAjustar.setToolTipText("Ajusta con Nexus los parámetros marcados como «libre» (de todas las componentes), "
                 + "desde los valores actuales; el resto queda fijo");
-        botonRestaurar.setToolTipText("Vuelve al candidato refinado con Nexus");
+        botonRestaurar.setToolTipText("Vuelve al candidato refinado con Nexus (sin las componentes añadidas)");
         botonAjustar.addActionListener(e -> ajustar());
         botonRestaurar.addActionListener(e -> restaurar());
         JPanel botones = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
@@ -306,6 +314,92 @@ public class EditorComponentes extends JPanel {
         return estado != null;
     }
 
+    /** Para saber cuándo hay (o deja de haber) un modelo cargado al que añadir componentes. */
+    public void alCambiarModelo(Runnable r) {
+        alCambiarModelo.add(r);
+    }
+
+    /**
+     * Añade al espectro una componente nueva (singlete, doblete, sextete, doblete_dist o
+     * sextete_dist) con su IS (mm/s), QS o 2ε (mm/s) y campo (T), y la elige para editarla.
+     */
+    public void anadir(String tipo, double is, double qs, double campo) {
+        if (estado == null || cambiandoComponentes) return;
+        List<double[]> valores = valores();
+        cambiarComponentes("Añadiendo la componente...", m -> m.anadir(tipo, is, qs, campo, valores), -1);
+    }
+
+    private void quitar() {
+        if (estado == null || cambiandoComponentes || seleccion < originales) return;
+        int i = seleccion;
+        List<double[]> valores = valores();
+        cambiarComponentes("Quitando la componente...", m -> m.quitar(i, valores), i);
+    }
+
+    private interface PeticionComponentes {
+        MotorEditor.Estado pedir(MotorEditor motor) throws IOException;
+    }
+
+    /**
+     * Añade (quitada = -1) o quita una componente en el motor. Mientras tanto no se piden más
+     * espectros (el motor espera otro número de componentes); los cambios hechos entretanto se
+     * quedan en los controles y se envían al terminar.
+     */
+    private void cambiarComponentes(String texto, PeticionComponentes peticion, int quitada) {
+        int g = generacion;
+        cambiandoComponentes = true;
+        botonQuitar.setEnabled(false);
+        botonAjustar.setEnabled(false);
+        lblAjuste.setText(texto);
+        hilo.execute(() -> {
+            try {
+                MotorEditor.Estado e = peticion.pedir(motor);
+                SwingUtilities.invokeLater(() -> {
+                    terminarCambio();
+                    if (g == generacion) aplicarComponentes(e, quitada);
+                });
+            } catch (IOException e) {
+                SwingUtilities.invokeLater(() -> {
+                    terminarCambio();
+                    lblAjuste.setText("<html><div style='width:300px'>No se pudo: " + e.getMessage() + "</div></html>");
+                });
+            }
+        });
+    }
+
+    private void terminarCambio() {
+        cambiandoComponentes = false;
+        botonQuitar.setEnabled(true);
+        botonAjustar.setEnabled(true);
+        lblAjuste.setText(" ");
+    }
+
+    // Las componentes tras añadir o quitar una: las demás conservan lo hecho en los controles
+    private void aplicarComponentes(MotorEditor.Estado e, int quitada) {
+        estado = e;
+        if (quitada >= 0) {
+            comps.remove(quitada);
+            seleccion = Math.min(quitada, comps.size() - 1);
+        } else {
+            Comp nueva = new Comp(e.componentes().get(e.componentes().size() - 1));
+            comps.add(nueva);
+            if (modoFisico) {
+                // Sus controles físicos, como al entrar en Mod Physic; el campo externo es de la medida
+                double ext = campoExterno, angulo = anguloCampo;
+                derivarFisicos(nueva);
+                campoExterno = ext;
+                anguloCampo = angulo;
+                aplicarFisicos(nueva);
+            }
+            seleccion = comps.size() - 1;
+        }
+        rellenarCombo();
+        mostrarComponente();
+        grafico.setResaltado(seleccion);
+        mostrarCurvas(e.curvas());
+        programarCalculo();   // con lo cambiado mientras tanto en los controles
+    }
+
     /** Cierra el motor (al cerrar la ventana). */
     public void cerrar() {
         generacion++;
@@ -332,6 +426,7 @@ public class EditorComponentes extends JPanel {
         lblEstado.setText(texto);
         contenido.setVisible(false);
         estado = null;
+        alCambiarModelo.forEach(Runnable::run);
         revalidate();
     }
 
@@ -339,13 +434,15 @@ public class EditorComponentes extends JPanel {
         if (g != generacion) return;
         lblEstado.setText("<html><div style='width:300px'>No se puede editar: " + e.getMessage() + "</div></html>");
         contenido.setVisible(false);
+        estado = null;
+        alCambiarModelo.forEach(Runnable::run);
         revalidate();
     }
 
     // Pide el espectro con los valores actuales; si llegan más cambios mientras se calcula, solo
     // se calcula el último
     private void programarCalculo() {
-        if (estado == null || cargando) return;
+        if (estado == null || cargando || cambiandoComponentes) return;
         Peticion p = new Peticion(generacion, valores());
         if (pendiente.getAndSet(p) == null) hilo.execute(this::calcularPendiente);
     }
@@ -380,7 +477,7 @@ public class EditorComponentes extends JPanel {
             lblAjuste.setText("<html><div style='width:300px'>Marque como «libre» algún parámetro.</div></html>");
             return;
         }
-        if (estado == null) return;
+        if (estado == null || cambiandoComponentes) return;
         int g = generacion;
         List<double[]> valores = valores();
         botonAjustar.setEnabled(false);
@@ -411,29 +508,36 @@ public class EditorComponentes extends JPanel {
         anguloCampo = 0;
         comps.clear();
         for (MotorEditor.Componente c : e.componentes()) comps.add(new Comp(c));
-        if (modoFisico) for (Comp c : comps) derivarFisicos(c);
+        originales = comps.size();
         estado = e;
-        cargando = true;
-        comboComp.removeAllItems();
-        for (int i = 0; i < comps.size(); i++) {
-            Comp c = comps.get(i);
-            MotorEditor.Fase f = e.fases().get(c.fase);
-            comboComp.addItem((i + 1) + " · " + c.tipo.replace("_dist", " (distrib.)") + " — " + f.nombre());
-        }
+        if (modoFisico) for (Comp c : comps) derivarFisicos(c);
         seleccion = 0;
-        comboComp.setSelectedIndex(0);
-        cargando = false;
+        rellenarCombo();
         contenido.setVisible(true);
         lblAjuste.setText(" ");
         mostrarComponente();
         grafico.setResaltado(seleccion);
         mostrarCurvas(e.curvas());
+        alCambiarModelo.forEach(Runnable::run);
         revalidate();
+    }
+
+    // El desplegable de componentes, con la elegida (seleccion)
+    private void rellenarCombo() {
+        cargando = true;
+        comboComp.removeAllItems();
+        for (int i = 0; i < comps.size(); i++) {
+            Comp c = comps.get(i);
+            MotorEditor.Fase f = estado.fases().get(c.fase);
+            comboComp.addItem((i + 1) + " · " + c.tipo.replace("_dist", " (distrib.)") + " — " + f.nombre());
+        }
+        if (!comps.isEmpty()) comboComp.setSelectedIndex(seleccion);
+        cargando = false;
     }
 
     // Vuelve al refinamiento (también la escala y el fondo, que «Ajustar» reajusta), con las mismas casillas «libre»
     private void restaurar() {
-        if (estado == null) return;
+        if (estado == null || cambiandoComponentes) return;
         int g = generacion, sel = seleccion;
         Map<Integer, Set<String>> libres = new HashMap<>();
         for (int i = 0; i < comps.size(); i++) libres.put(i, comps.get(i).libres);
@@ -509,7 +613,7 @@ public class EditorComponentes extends JPanel {
         anguloCampo = 0;
         c.debye = debyeDe(c.v[F]);
         c.is0 = c.v[IS] - dopplerRelativo(c);
-        String[] m = magnetismo.get(inicial.fases().get(c.fase).materialNexus());
+        String[] m = magnetismo.get(estado.fases().get(c.fase).materialNexus());
         c.supuesto = false;
         if (m != null) {
             c.spin = m[0];
@@ -658,12 +762,13 @@ public class EditorComponentes extends JPanel {
         if (c == null) return;
         cargando = true;
         boolean distCampo = c.tipo.equals("sextete_dist");
-        MotorEditor.Fase fase = inicial.fases().get(c.fase);
+        MotorEditor.Fase fase = estado.fases().get(c.fase);
         long hermanas = comps.stream().filter(k -> k.fase == c.fase).count();
         lblFase.setText("<html><small>Fase: " + fase.nombre()
                 + ("-".equals(fase.materialNexus()) ? " (material genérico)" : " (" + fase.materialNexus() + ")")
-                + (hermanas > 1 ? String.format(" · peso en la fase %.2f", inicial.componentes().get(seleccion).peso()) : "")
+                + (hermanas > 1 ? String.format(" · peso en la fase %.2f", estado.componentes().get(seleccion).peso()) : "")
                 + "</small></html>");
+        botonQuitar.setVisible(seleccion >= originales);
 
         double is = modoFisico ? c.is0 : c.v[IS];
         filaIs.setNombre(modoFisico ? String.format("IS a %.0f K", temperaturaRef) : "IS");

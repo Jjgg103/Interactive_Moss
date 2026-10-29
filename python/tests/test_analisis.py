@@ -369,7 +369,27 @@ def test_editor_recalcula_ajusta_y_restaura(tmp_path):
         ajustado = [l.split("=", 1)[1].split(";") for l in lineas if l.startswith("componente=")][0]
         assert float(ajustado[3]) == pytest.approx(is0, abs=0.01)
         assert float(r["chi2"]) == pytest.approx(chi2, rel=0.05)
-        assert float(pedir("restaurar")[0]["chi2"]) == pytest.approx(chi2, rel=1e-6)
+        # Una componente añadida (un doblete que no está en los datos) empeora el ajuste, en su fase propia
+        tokens = ["is=" + c[3] for c in comps]
+        r, lineas = pedir("anadir doblete 0.4 0.8 0 " + " ".join(tokens))
+        nuevas = [l.split("=", 1)[1].split(";") for l in lineas if l.startswith("componente=")]
+        assert len(nuevas) == len(comps) + 1 and nuevas[-1][0] == "doblete"
+        assert int(nuevas[-1][1]) == sum(l.startswith("fase=") for l in lineas) - 1
+        assert sum(l.startswith("curva=") for l in lineas) == len(comps) + 1
+        assert float(r["chi2"]) > 2 * chi2
+        r, lineas = pedir("quitar " + str(len(comps)) + " " + " ".join(tokens + ["is=0.4"]))
+        assert sum(l.startswith("componente=") for l in lineas) == len(comps)
+        assert float(r["chi2"]) == pytest.approx(chi2, rel=0.05)
+        p.stdin.write("quitar 0 " + " ".join(tokens) + "\n")
+        p.stdin.flush()
+        lineas = []
+        while (linea := p.stdout.readline().rstrip("\n")) != "fin":
+            lineas.append(linea)
+        assert lineas[0].startswith("error=")   # las del refinamiento no se quitan
+        pedir("anadir sextete_dist 0.3 0 33 " + " ".join(tokens))
+        r, lineas = pedir("restaurar")
+        assert sum(l.startswith("componente=") for l in lineas) == len(comps)
+        assert float(r["chi2"]) == pytest.approx(chi2, rel=1e-6)
     finally:
         p.stdin.write("salir\n")
         p.stdin.flush()

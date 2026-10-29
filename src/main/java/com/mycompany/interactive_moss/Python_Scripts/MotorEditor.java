@@ -102,7 +102,7 @@ public final class MotorEditor implements AutoCloseable {
         return curvas(pedir("calcular " + texto(componentes)));
     }
 
-    /** Vuelve al refinamiento del último candidato cargado (deshace las ediciones y los ajustes). */
+    /** Vuelve al refinamiento del último candidato cargado (deshace las ediciones, los ajustes y las añadidas). */
     public Estado restaurar() throws IOException {
         return estado(pedir("restaurar"));
     }
@@ -113,6 +113,21 @@ public final class MotorEditor implements AutoCloseable {
      */
     public Estado ajustar(List<String> libres, List<double[]> componentes) throws IOException {
         return estado(pedir("ajustar " + (libres.isEmpty() ? "-" : String.join(",", libres)) + " " + texto(componentes)));
+    }
+
+    /**
+     * Añade una componente (singlete, doblete, sextete, doblete_dist o sextete_dist) con su IS, QS
+     * (o 2ε) y campo, en una fase propia de material genérico; los demás valores los pone el motor.
+     * componentes: los valores actuales de las que ya hay.
+     */
+    public Estado anadir(String tipo, double is, double qs, double campo, List<double[]> componentes) throws IOException {
+        String valores = String.format(Locale.ROOT, "%.8g %.8g %.8g", is, qs, campo);
+        return estado(pedir("anadir " + tipo + " " + valores + " " + texto(componentes)));
+    }
+
+    /** Quita la componente i (desde 0), que debe ser una de las añadidas. */
+    public Estado quitar(int i, List<double[]> componentes) throws IOException {
+        return estado(pedir("quitar " + i + " " + texto(componentes)));
     }
 
     @Override

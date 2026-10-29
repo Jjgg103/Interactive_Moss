@@ -53,7 +53,8 @@ import javax.swing.table.DefaultTableModel;
  * conocidos. Lo que no coincide se puede añadir a la biblioteca.
  *
  * A la derecha, tras calibrar, el editor de componentes (EditorComponentes): el candidato elegido
- * refinado con Nexus, con cada componente modificable y el espectro recalculado al momento.
+ * refinado con Nexus, con cada componente modificable y el espectro recalculado al momento. Desde
+ * el panel de la izquierda se le pueden añadir componentes nuevas.
  */
 public class VentanaEspectroCargado extends JInternalFrame {
     private static final AtomicInteger contador = new AtomicInteger();
@@ -100,6 +101,8 @@ public class VentanaEspectroCargado extends JInternalFrame {
         this.archivo = archivo;
         this.datos = new PanelDatosExperimentales(archivo, porCanal);
         datos.alCambiarIsotopo(() -> botonVerificar.setText("Calibrar (" + datos.getIsotopo() + ")"));
+        datos.alAnadirComponente(editor::anadir);
+        editor.alCambiarModelo(() -> datos.habilitarAnadir(editor.tieneModelo()));
         setToolTipText(archivo.getAbsolutePath());
 
         SpectrumPanel panel = new SpectrumPanel(x, y);
