@@ -38,6 +38,7 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingWorker;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 
 /**
@@ -204,6 +205,16 @@ public class VentanaEspectroCargado extends JInternalFrame {
         addInternalFrameListener(new javax.swing.event.InternalFrameAdapter() {
             @Override public void internalFrameClosed(javax.swing.event.InternalFrameEvent e) { editor.cerrar(); }
         });
+    }
+
+    // Extensiones de texto con columnas que lee cargar(); el diálogo también deja elegir "Todos los archivos"
+    private static final String[] EXTENSIONES = {
+        "txt", "dat", "csv", "tsv", "asc", "prn", "xy", "out", "mos", "moss", "exp"
+    };
+
+    /** Filtro de los diálogos que abren espectros. */
+    public static FileNameExtensionFilter filtroEspectros() {
+        return new FileNameExtensionFilter("Espectros (*." + String.join(", *.", EXTENSIONES) + ")", EXTENSIONES);
     }
 
     /**

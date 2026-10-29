@@ -447,7 +447,7 @@ public class PanelDatosExperimentales extends JPanel {
 
     private boolean elegirAlfaFe() {
         File f = elegir("Espectro de α-Fe por canal (calibración)", archivoAlfaFe,
-                new FileNameExtensionFilter("Espectros (*.txt)", "txt"));
+                VentanaEspectroCargado.filtroEspectros());
         if (f == null) return false;
         archivoAlfaFe = f;
         lblAlfaFe.setText(f.getName());

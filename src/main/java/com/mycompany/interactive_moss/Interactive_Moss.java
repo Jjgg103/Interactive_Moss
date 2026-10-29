@@ -28,7 +28,6 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
 import javax.swing.event.MenuListener;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
 /**
  * Ventana principal: un escritorio con ventanas internas, como las de un sistema operativo.
@@ -61,7 +60,7 @@ public class Interactive_Moss {
         botonSolapar.addActionListener(e -> solapar());
 
         JButton botonCargar = new JButton("Cargar espectro");
-        botonCargar.setToolTipText("Abre un espectro guardado en un archivo de texto (.txt) y lo grafica");
+        botonCargar.setToolTipText("Abre un espectro guardado en un archivo de texto (.txt, .dat, .csv...) y lo grafica");
         botonCargar.addActionListener(e -> cargarEspectro());
 
         JButton botonCascada = new JButton("Cascada");
@@ -183,11 +182,11 @@ public class Interactive_Moss {
         agregar(s, (escritorio.getWidth() - w) / 2, (escritorio.getHeight() - h) / 2, w, h);
     }
 
-    // Un espectro de un archivo .txt, en su propia ventana (por ahora solo se grafica)
+    // Un espectro de un archivo de texto, en su propia ventana (por ahora solo se grafica)
     private void cargarEspectro() {
         JFileChooser selector = new JFileChooser(carpetaCarga);
         selector.setDialogTitle("Cargar espectro");
-        selector.setFileFilter(new FileNameExtensionFilter("Archivos de texto (*.txt)", "txt"));
+        selector.setFileFilter(VentanaEspectroCargado.filtroEspectros());
         if (selector.showOpenDialog(ventana) != JFileChooser.APPROVE_OPTION) return;
         File archivo = selector.getSelectedFile();
         carpetaCarga = archivo.getParentFile();
