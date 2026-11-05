@@ -51,9 +51,11 @@ public class Isotope_Selector {
             }
         });
         
-        // Después de llenar el comboBox
+        // Después de llenar el comboBox: por defecto Fe57, que da un espectro con resonancia
+        // (el primero de la lista, p. ej. Ag con Dy161, sale plano); si no está, el primero
         if (comboBox.getItemCount() > 0) {
-            isotopoSeleccionado = comboBox.getItemAt(0);
+            comboBox.setSelectedItem("Fe57");
+            isotopoSeleccionado = (String) comboBox.getSelectedItem();
         }
 
         panel.add(new JLabel("Isotopo:"));

@@ -53,9 +53,11 @@ public class Material_Selector {
             }
         });
         
-        // Después de llenar el comboBox
+        // Después de llenar el comboBox: por defecto Fe2O3, que da un espectro con resonancia
+        // (el primero de la lista, p. ej. Ag con Dy161, sale plano); si no está, el primero
         if (comboBox.getItemCount() > 0) {
-            materialSeleccionado = comboBox.getItemAt(0);
+            comboBox.setSelectedItem("Fe2O3");
+            materialSeleccionado = (String) comboBox.getSelectedItem();
         }
 
         panel.add(new JLabel("Material:"));

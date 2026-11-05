@@ -130,16 +130,34 @@ public class SpectrumPanel extends JPanel {
             g2.drawLine(margin, y, width - margin, y);
         }
 
+        // Rango del eje Y: si el espectro es plano (sin resonancia) se abre un margen alrededor
+        // del valor; con un rango nulo la escala sería infinita y todas las marcas iguales
+        double yMin = minIntensidad, yMax = maxIntensidad;
+        double tolerancia = 1e-9 * Math.max(1.0, Math.abs(yMax));
+        if (yMax - yMin < tolerancia) {
+            // Paso redondo de ~1 % del valor (0.01 para 0.75), con el valor en la marca central
+            double paso = Math.abs(yMax) > 0
+                    ? Math.pow(10, Math.round(Math.log10(Math.abs(yMax) * 0.01))) : 0.25;
+            yMin -= paso * divisionesY / 2.0;
+            yMax += paso * divisionesY / 2.0;
+        }
+        double xMin = minVoltaje, xMax = maxVoltaje;
+        if (xMax - xMin <= 0) { xMin -= 1; xMax += 1; }
+        // Decimales suficientes para que dos marcas seguidas no muestren el mismo número
+        double pasoY = (yMax - yMin) / divisionesY;
+        int decimalesY = Math.max(2, Math.min(8, (int) Math.ceil(-Math.log10(pasoY) - 1e-9)));
+        String formatoY = "%." + decimalesY + "f";
+
         // Escalas para convertir datos a píxeles
-        double escalaX = (width - 2 * margin) / (maxVoltaje - minVoltaje);
-        double escalaY = (height - 2 * margin) / (maxIntensidad - minIntensidad);
+        double escalaX = (width - 2 * margin) / (xMax - xMin);
+        double escalaY = (height - 2 * margin) / (yMax - yMin);
 
         // ----- Dibujar marcas y números en el eje X -----
         g2.setColor(Color.BLACK);
         FontMetrics fm = g2.getFontMetrics();
         for (int i = 0; i <= divisionesX; i++) {
             int x = margin + i * (width - 2 * margin) / divisionesX;
-            double valor = minVoltaje + i * (maxVoltaje - minVoltaje) / divisionesX;
+            double valor = xMin + i * (xMax - xMin) / divisionesX;
             String etiqueta = String.format(formatoX, valor);
         
             // Pequeña marca en el eje
@@ -154,8 +172,8 @@ public class SpectrumPanel extends JPanel {
         // Corrección: (height - margin - ...) para que el mínimo empiece abajo
         for (int i = 0; i <= divisionesY; i++) {
             int y = height - margin - i * (height - 2 * margin) / divisionesY;
-            double valor = minIntensidad + i * (maxIntensidad - minIntensidad) / divisionesY;
-            String etiqueta = String.format("%.2f", valor);
+            double valor = yMin + i * pasoY;
+            String etiqueta = String.format(formatoY, valor);
         
             // Pequeña marca en el eje
             g2.drawLine(margin - 3, y, margin + 3, y);
@@ -169,10 +187,10 @@ public class SpectrumPanel extends JPanel {
         g2.setColor(colorLinea);
         g2.setStroke(new BasicStroke(1.5f));
         for (int i = 0; i < voltajes.size() - 1; i++) {
-            int x1 = margin + (int) ((voltajes.get(i) - minVoltaje) * escalaX);
-            int y1 = height - margin - (int) ((intensidades.get(i) - minIntensidad) * escalaY);
-            int x2 = margin + (int) ((voltajes.get(i + 1) - minVoltaje) * escalaX);
-            int y2 = height - margin - (int) ((intensidades.get(i + 1) - minIntensidad) * escalaY);
+            int x1 = margin + (int) ((voltajes.get(i) - xMin) * escalaX);
+            int y1 = height - margin - (int) ((intensidades.get(i) - yMin) * escalaY);
+            int x2 = margin + (int) ((voltajes.get(i + 1) - xMin) * escalaX);
+            int y2 = height - margin - (int) ((intensidades.get(i + 1) - yMin) * escalaY);
             g2.drawLine(x1, y1, x2, y2);
         }
         g2.setStroke(new BasicStroke(1f));
