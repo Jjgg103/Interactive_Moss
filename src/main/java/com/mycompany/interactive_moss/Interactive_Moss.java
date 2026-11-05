@@ -45,6 +45,11 @@ public class Interactive_Moss {
     private File carpetaCarga;   // la del último espectro cargado: el selector vuelve a abrirse ahí
 
     public static void main(String[] args) {
+        // Al salir se cierran los motores que sigan abiertos (ventana Interactive, editor):
+        // si no, se quedan bloqueando los archivos de la instalación y el instalador no termina
+        Runtime.getRuntime().addShutdownHook(new Thread(
+                () -> ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly),
+                "cerrar-motores"));
         SwingUtilities.invokeLater(() -> new Interactive_Moss().mostrar());
     }
 
