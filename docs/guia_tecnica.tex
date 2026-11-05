@@ -2542,7 +2542,7 @@ Los dos scripts siguen tres pasos:
     opción \texttt{-{}-strip-native-debug-symbols} no los quita con ese JDK.
 \end{enumerate}
 
-La versión (por defecto 1.1.0) se cambia con \texttt{VERSION=} (Linux) o \texttt{-Version}
+La versión (por defecto 1.1.1) se cambia con \texttt{VERSION=} (Linux) o \texttt{-Version}
 (Windows). Hay que subirla en cada instalador nuevo: el de Windows calcula su código de
 producto a partir del nombre y la versión, y con la misma versión instalada no hace nada.
 
@@ -2661,6 +2661,9 @@ Versión 1.1.0 & \archivo{refinar.py} (\metodo{abundancia\_natural}), \archivo{m
   scripts de empaquetado
   & Nexus 1.2.0 no tiene \texttt{natural\_abundance} en el isótopo; el Java incluido en Linux,
   sin símbolos de depuración. Instaladores 1.1.0 generados y probados. \\
+Versión 1.1.1 & \clase{Interactive\_Moss}, \clase{VentanaEspectroCargado}, scripts de empaquetado
+  & Al salir se cierran los \archivo{moss\_engine} que sigan abiertos (en Windows bloqueaban
+  los archivos de la instalación al actualizar); más extensiones al cargar espectros. \\
 \bottomrule
 \end{longtable}
 
@@ -2907,11 +2910,15 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
 %======================================================================
 \section{Problemas conocidos y pendientes}
 \begin{itemize}
-  \item Los instaladores 1.1.0 de \archivo{dist/} (29 de octubre: \archivo{.deb} de 91\,MB y
+  \item Los instaladores 1.1.1 de \archivo{dist/} (5 de noviembre: \archivo{.deb} de 91\,MB y
     \archivo{.exe} de 107\,MB) incluyen todo lo anterior. El de Windows se probó en una máquina
-    virtual con Windows 10 instalándolo encima de la 1.0.0 (la actualiza): el motor, la ventana
-    (calibrar y añadir, editar y quitar componentes) y el lanzador funcionan. No está firmado:
-    Windows avisa de un editor desconocido. Un instalador nuevo necesita otra versión.
+    virtual con Windows 10 de dos formas: actualizando la 1.1.0 (la reemplaza, queda una sola
+    entrada en Programas) e instalando desde cero tras desinstalar (la desinstalación no deja
+    carpeta, accesos ni registro). En ambos casos el motor, la ventana (calibrar y añadir,
+    editar y quitar componentes), el acceso del escritorio, la simulación y la ventana
+    Interactive funcionan, y al cerrar la aplicación no queda ningún \archivo{moss\_engine}.
+    No está firmado: Windows avisa de un editor desconocido. Un instalador nuevo necesita otra
+    versión.
   \item \texttt{listar} funciona con Nexus 1.2.0 (el build de Windows lo ejecuta y se detiene si
     falla), incluido \texttt{nexus.theory.\allowbreak LambMoessbauerDebye}.
   \item Modelos físicos aproximados: campo medio, un sitio por material, spin-flop

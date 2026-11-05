@@ -1290,11 +1290,12 @@ ventana \emph{Interactive}.
 \section{Estado actual y limitaciones}
 
 \begin{itemize}
-  \item \textbf{Instaladores}: la versión 1.1.0 (29 de octubre) incluye los controles físicos,
+  \item \textbf{Instaladores}: la versión 1.1.1 (5 de noviembre) incluye los controles físicos,
     las ventanas de simulación, el solapamiento y todo el análisis de espectros con el editor de
     componentes. El paquete \archivo{.deb} (91\,MB) y el instalador \archivo{.exe} (107\,MB) se
-    probaron: el de Windows, en una máquina virtual con Windows 10, actualiza la 1.0.0, y el
-    motor, la ventana y el lanzador funcionan. El instalador no está firmado, así que Windows
+    probaron: el de Windows, en una máquina virtual con Windows 10, actualiza la 1.1.0 y se
+    instala también desde cero; el motor, la ventana y el lanzador funcionan, y al cerrar la
+    aplicación ya no quedan motores abiertos que bloqueen una actualización. El instalador no está firmado, así que Windows
     avisa de un editor desconocido.
   \item \textbf{Windows y Nexus 1.2.0}: \texttt{listar} genera los datos con Nexus 1.2.0
     (\texttt{nexus.theory.LambMoessbauerDebye} existe). Nexus 1.2.0 no da la abundancia natural
@@ -1358,7 +1359,7 @@ ventana \emph{Interactive}.
 \section{Recomendaciones}
 
 \begin{enumerate}
-  \item Probar los instaladores 1.1.0 en equipos reales (no solo en la máquina virtual) y
+  \item Probar los instaladores 1.1.1 en equipos reales (no solo en la máquina virtual) y
     medir los tiempos en Windows; firmar el instalador para evitar el aviso de editor
     desconocido.
   \item Mantener el motor abierto durante la sesión (sección~\ref{sec:rendimiento})
