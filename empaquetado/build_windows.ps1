@@ -22,7 +22,7 @@
 #   -Wix        carpeta de WiX (candle.exe, light.exe) si no está en el PATH
 #   -Jdk        carpeta del JDK si jpackage no está en el PATH
 #   -Ruedas     carpeta o URL con .whl ya descargados (pip --find-links)
-#   -Version    versión de la aplicación (por defecto 1.1.0)
+#   -Version    versión de la aplicación (por defecto 1.1.1)
 param(
     [Parameter(Mandatory = $true)][string]$Python,
     [Parameter(Mandatory = $true)][string]$NexusWheel,
@@ -30,7 +30,7 @@ param(
     [string]$Jdk = "",
     [string]$Wix = "",
     [string]$Ruedas = "",
-    [string]$Version = "1.1.0"
+    [string]$Version = "1.1.1"
 )
 # "Continue": en PowerShell 5.1, con "Stop" cualquier línea que un programa externo
 # escriba en stderr (PyInstaller registra todo ahí) detendría el script. Los errores

@@ -15,7 +15,7 @@ set -euo pipefail
 
 TIPO="${1:-app-image}"
 PYTHON="${PYTHON:-$HOME/anaconda3/bin/python}"
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.1.1}"
 NOMBRE="Interactive_Moss"
 
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
