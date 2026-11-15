@@ -1,0 +1,311 @@
+% Informe de actividades: 15 de octubre a 14 de noviembre de 2026
+% Compilar con pdfLaTeX (dos veces):
+%   pdflatex actividades_oct.tex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\archivo}[1]{\texttt{\hyphenchar\font=`\-\relax #1}}
+\newcommand{\pendiente}{\item[$\square$]}
+\renewcommand{\arraystretch}{1.15}
+
+\title{\textbf{Actividades Oct}\\[4pt]
+  \large Informe técnico: Interactive\_Moss y VHDLLearn/UFBR}
+\author{Juan José García Gil}
+\date{15 de octubre -- 14 de noviembre de 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introducción}
+
+Este informe resume el trabajo técnico hecho entre el 15 de octubre y el 14 de
+noviembre de 2026 en dos proyectos: \textbf{Interactive\_Moss}, el software de
+simulación y análisis de espectros Mössbauer, y \textbf{VHDLLearn/UFBR}, el
+entorno de VHDL y la herramienta que lleva un diseño a una FPGA real. Ambos son
+las piezas del futuro sistema de adquisición Mössbauer con FPGA.
+
+Para preparar este informe se usó inteligencia artificial como ayuda: el
+asistente Claude (modelo Claude Opus 5.5, de Anthropic), mediante Claude Code,
+revisó el historial de git y la documentación de ambos proyectos y redactó el
+borrador. El contenido técnico, las decisiones y el desarrollo descritos son del
+autor, que revisó el informe.
+
+\subsection*{Resumen}
+
+\begin{itemize}
+  \item \textbf{Interactive\_Moss} pasó a la versión 1.1.1 (26 commits, 21 oct --
+    5 nov). Ahora verifica espectros experimentales de \textsuperscript{57}Fe y
+    \textsuperscript{119}Sn, refina con Nexus y ajusta componentes en tiempo
+    real. Sus instaladores para Windows y Linux están probados.
+  \item \textbf{VHDLLearn + UFBR} nació en este periodo (28 commits, 5--12 nov).
+    UFBR cerró los hitos 0 a 6 y el 12 de noviembre cargó un diseño que funcionó
+    en una PYNQ-Z1 real con herramientas libres.
+  \item \textbf{UFBR es el eslabón} que permite llevar el diseño de adquisición a
+    cualquier FPGA y, a futuro, conectar sus datos en vivo con el ajuste en
+    tiempo real de Interactive\_Moss.
+\end{itemize}
+
+\section{Interactive\_Moss: cambios del periodo}
+
+Entre el 21 de octubre y el 5 de noviembre se hicieron 26 commits, que llevaron
+la aplicación de la versión 1.0 a la 1.1.1. Los dos instaladores (\archivo{.exe}
+con WiX y \archivo{.deb}) quedaron probados. No hay commits entre el 15 y el 20
+de octubre.
+
+El trabajo tuvo cuatro bloques:
+
+\begin{enumerate}
+  \item \textbf{Simulación ampliada (21--22 oct):} áreas de picos, ángulo del
+    campo hiperfino, panel «Muestra», ventanas de simulación, solapamiento de
+    fases y controles de velocidad.
+  \item \textbf{Verificación de espectros experimentales de
+    \textsuperscript{57}Fe (22 oct):} carga desde \archivo{.txt} y verificación
+    en 5 fases. Incluye calibración propia con incertidumbres, huellas con
+    temperatura y razón de áreas, componentes con distribución, refinamiento con
+    Nexus, otros isótopos (\textsuperscript{119}Sn y transiciones
+    $1/2 \to 3/2$) y ranking de candidatos. La biblioteca de huellas se revisó
+    con el \emph{Mössbauer Mineral Handbook}.
+  \item \textbf{Ajuste interactivo en tiempo real (28--29 oct):} botón
+    «Calibrar» y editor de componentes conectado a Nexus. Cada cambio de
+    parámetro (QS, campo, etc.) recalcula el espectro al momento. Se agregó la
+    abundancia natural con Nexus 1.2.
+  \item \textbf{Estabilidad y empaquetado (29 oct -- 5 nov):} cierre de los
+    procesos \archivo{moss\_engine} al salir, más extensiones de texto al cargar
+    espectros, Fe\textsubscript{2}O\textsubscript{3}/\textsuperscript{57}Fe por
+    defecto y eje Y correcto con espectros planos. El Java incluido en el
+    \archivo{.deb} va sin símbolos de depuración.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{3.4cm}X@{}}
+\toprule
+Fecha & Cambio & Detalle \\
+\midrule
+5 nov & Versión 1.1.1 & Cierre de motores al salir;
+  Fe\textsubscript{2}O\textsubscript{3}/\textsuperscript{57}Fe por defecto; eje Y
+  con espectros planos; instaladores probados en Windows (actualización e
+  instalación limpia) \\
+29 oct & Versión 1.1.0 & Abundancia natural con Nexus 1.2; más extensiones al
+  cargar; Java sin símbolos de depuración en Linux \\
+29 oct & Calibrar + componentes & Añadir componentes al espectro calibrado
+  (\archivo{editor.py}, \archivo{EditorComponentes.java}) \\
+28 oct & Editor en tiempo real & \archivo{MotorEditor.java} (218 líneas),
+  \archivo{EditorComponentes.java} (864 líneas), \archivo{editor.py} (305
+  líneas); QS y campo en todas las componentes \\
+22 oct & Verificación, fases 1--5 & Calibración propia, fórmula química,
+  ranking, huellas con incertidumbre, refinamiento con Nexus
+  (\archivo{refinar.py}), \textsuperscript{119}Sn, comparación de candidatos \\
+22 oct & Carga de espectros & Carga de archivos \archivo{.txt}
+  (\archivo{VentanaEspectroCargado.java}) \\
+22 oct & Ventanas y solapamiento & \archivo{VentanaSimulacion},
+  \archivo{VentanaSolapamiento}, \archivo{GraficoSolapamiento},
+  \archivo{ControlesVelocidad} (+2654 líneas) \\
+21 oct & Áreas de picos y «Muestra» & \archivo{ControlesMuestra.java}; ángulo
+  del campo en \archivo{FisicaMossbauer.java} \\
+\bottomrule
+\end{tabularx}
+\caption{Cambios de Interactive\_Moss, del más reciente al más antiguo.}
+\end{table}
+
+La guía técnica y el informe técnico (\archivo{docs/*.tex}) se actualizaron con
+cada bloque. Las pruebas de \archivo{python/tests/test\_analisis.py} crecieron
+junto con \archivo{analisis.py} y \archivo{refinar.py}.
+
+\section{VHDL\_learn: VHDLLearn y UFBR}
+
+El 12 de noviembre UFBR compiló y cargó un diseño VHDL en una PYNQ-Z1 real solo
+con herramientas libres, y la placa hizo lo que dice el código. El proyecto vive
+en \archivo{\textasciitilde/VHDL\_learn/VHDLLearn} (rama \texttt{ufbr-v0.1}, 28
+commits entre el 5 y el 12 de noviembre). Tiene 114 archivos Java
+($\approx$16\,800 líneas de código y $\approx$3\,800 de pruebas) y 199 tests en
+verde.
+
+El directorio tiene dos partes:
+
+\begin{itemize}
+  \item \textbf{VHDLLearn} (desde el 5 nov): entorno gráfico para aprender VHDL.
+    Tiene editor, dibujo del circuito, simulación y ondas con GHDL, y la ventana
+    «Conexiones FPGA» (F8). Los archivos sueltos \archivo{hello.vhd} y
+    \archivo{train1.vhd} (compuerta AND con su banco de pruebas) son los primeros
+    ejercicios.
+  \item \textbf{UFBR} (\emph{Universal FPGA Board Recognition}, desde el 9 nov):
+    línea de comandos que convierte «un archivo VHDL + el nombre de una tarjeta»
+    en una FPGA programada. No hace falta proyecto, ni elegir el \emph{part}, ni
+    escribir restricciones. No depende del fabricante: el flujo objetivo es GHDL
+    $\to$ yosys $\to$ nextpnr $\to$ openFPGALoader; Vivado es un backend opcional
+    y no se puede instalar en el equipo de desarrollo.
+\end{itemize}
+
+Cada pin de una tarjeta lleva su grado de confianza (\texttt{verified},
+\texttt{documented}, \texttt{inferred}, \texttt{unknown}) y una cita
+\texttt{archivo:línea} con SHA-256 que los tests comprueban. Un pin escrito de
+memoria no pasa la validación. Las tarjetas se descargan bajo demanda del
+catálogo de LiteX-boards (261 instalables) y se borran cuando dejan de usarse,
+salvo las que se mantienen o recuerdan.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}cX>{\raggedright\arraybackslash}p{3.2cm}@{}}
+\toprule
+Hito & Qué & Estado \\
+\midrule
+0 & Infraestructura, CLI, \texttt{ufbr doctor} & Cerrado 9 nov \\
+1 & Modelo de tarjeta, esquema, citas, importador XDC, PYNQ-Z2 & Cerrado 9 nov \\
+2 & Entidad superior con rangos y genéricos, validación con GHDL
+  (\texttt{ufbr ports}) & Cerrado 10 nov \\
+3 & Mapeo de puertos a pines con convenciones, anotaciones y confianza
+  (\texttt{ufbr map}) & Cerrado 10 nov \\
+C & Catálogo de LiteX-boards: descarga y limpieza & Iniciado 11 nov \\
+4 & \texttt{ufbr build}: backends openxc7 (libre) y vivado (sin probar) &
+  Cerrado 12 nov \\
+5 & Informes: tiempos por reloj, ocupación, errores de GHDL con la línea
+  original & Cerrado 12 nov \\
+6 & \texttt{detect} (CLI y GUI), \texttt{program} y \texttt{build -{}-program} &
+  Cerrado 12 nov \\
+7 & Validación con placas reales & PYNQ-Z1 probada 12 nov \\
+R & Reconocimiento en dos pasos: chip por JTAG + tarjeta por USB & Siguiente \\
+\bottomrule
+\end{tabularx}
+\caption{Hitos de UFBR.}
+\end{table}
+
+\paragraph{Prueba en placa.} \texttt{detect} reconoció la PYNQ-Z1 por su cadena
+JTAG (ARM Cortex-A9 + xc7z020) el 11 de noviembre. El 12,
+\texttt{ufbr build carrusel.vhd -b digilent-pynq-z1 -{}-program} produjo una luz
+que recorre LD0..LD3 y cambia de sentido con SW0. Un diseño pequeño tarda
+$\approx$5\,s hasta el bitstream. Durante las pruebas se encontró un fallo no
+determinista en \texttt{fasm2frames} de openXC7.
+
+\section{Por qué UFBR es clave para el sistema de adquisición}
+
+UFBR es la pieza que lleva el diseño de adquisición, escrito en VHDL, a la FPGA
+real sin depender de Vivado ni de una tarjeta concreta. Sin él, el sistema
+dependería de una herramienta que no se puede instalar en el equipo de
+desarrollo.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    font=\small,
+    caja/.style={draw=gray!70, rounded corners=4pt, line width=0.6pt,
+                 minimum width=3.9cm, inner sep=3pt, minimum height=2.1cm, align=center},
+    clave/.style={caja, draw=blue!60!black, fill=blue!8, line width=1.2pt},
+    flecha/.style={-{Stealth[length=2.2mm]}, gray!70!black, line width=0.6pt},
+    etiq/.style={font=\scriptsize, text=gray!60!black}]
+  \node[caja] (esp) {\textbf{Espectrómetro Mössbauer}\\[2pt]
+    {\color{gray!60!black}Detector de radiación $\gamma$}\\
+    {\color{gray!60!black}Transductor de velocidad}};
+  \node[caja, right=1.7cm of esp] (fpga) {\textbf{FPGA: adquisición}\\[2pt]
+    {\color{gray!60!black}Cuenta pulsos por canal}\\
+    {\color{gray!60!black}de velocidad, sincronizado}\\
+    {\color{gray!60!black}Espectro en vivo}};
+  \node[caja, right=1.7cm of fpga] (im) {\textbf{Interactive\_Moss}\\[2pt]
+    {\color{gray!60!black}moss\_engine + Nexus}\\
+    {\color{gray!60!black}Editor de componentes}\\
+    {\color{gray!60!black}Ajuste en tiempo real}};
+  \node[clave, below=1.3cm of fpga] (ufbr) {\textbf{UFBR}\\[2pt]
+    detect $\cdot$ map $\cdot$ build $\cdot$ program\\
+    Pines citados y comprobados\\
+    Flujo libre, cualquier tarjeta};
+  \node[caja, below=1.3cm of esp] (vl) {\textbf{VHDLLearn}\\[2pt]
+    {\color{gray!60!black}Diseño VHDL del sistema}\\
+    {\color{gray!60!black}Simulación con GHDL}};
+
+  \draw[flecha] (esp) -- node[etiq, above] {pulsos} (fpga);
+  \draw[flecha] (fpga) -- node[etiq, above] {espectro} (im);
+  \draw[flecha] (vl) -- node[etiq, above] {top.vhd} (ufbr);
+  \draw[flecha] (ufbr) -- node[etiq, right] {bitstream} (fpga);
+  \draw[flecha, dashed] (im.south) |- node[etiq, left, pos=0.3]
+    {reconfigurar (futuro)} (ufbr.east);
+\end{tikzpicture}
+\caption{UFBR es el puente entre el VHDL y la FPGA del sistema de adquisición
+  con Interactive\_Moss integrado (visión a futuro).}
+\end{figure}
+
+La cadena va de izquierda a derecha. La FPGA cuenta los pulsos del detector en
+cada canal de velocidad y entrega el espectro en vivo a Interactive\_Moss. UFBR,
+abajo, compila y programa esa FPGA a partir del VHDL.
+
+Razones concretas:
+
+\begin{itemize}
+  \item \textbf{Hoy Interactive\_Moss ajusta espectros guardados en archivo.} El
+    editor de componentes (\archivo{MotorEditor}, 28 oct) ya recalcula el
+    espectro con Nexus en cada cambio de parámetro. Solo falta que los datos
+    lleguen en vivo, y eso lo hace la FPGA.
+  \item \textbf{La adquisición exige tiempos deterministas.} Contar por canal
+    sincronizado con el transductor es trabajo de hardware. UFBR comprueba que
+    cada reloj cumple sus tiempos y falla si no (hito 5).
+  \item \textbf{Pines seguros.} Cada pin sale de un documento citado y
+    comprobado; un \texttt{out} sobre un botón o dos bits sobre el mismo pin son
+    error. En un equipo de laboratorio esto evita dañar la placa o el
+    instrumento.
+  \item \textbf{Independencia de la tarjeta.} \texttt{detect} reconoce el chip
+    por JTAG y descarga la tarjeta del catálogo. El laboratorio puede usar la
+    FPGA que tenga (PYNQ-Z1 hoy) sin rehacer el proyecto.
+  \item \textbf{Integración directa.} Ambos proyectos están en Java y
+    \archivo{ArchitectureTest} garantiza que UFBR no depende de la GUI.
+    Interactive\_Moss podría usarlo como biblioteca para programar o
+    reconfigurar la FPGA desde su propia ventana.
+  \item \textbf{Misma filosofía.} Interactive\_Moss ya empaqueta sus motores
+    (Python, Nexus) en instaladores probados. UFBR sigue el mismo criterio:
+    herramientas libres, reproducibles y verificadas con pruebas.
+\end{itemize}
+
+\section{Pendientes y próximos pasos}
+
+El siguiente paso de UFBR es el reconocimiento en dos pasos (hito R). Para el
+sistema integrado falta todavía el diseño VHDL de adquisición y el enlace
+FPGA $\to$ Interactive\_Moss.
+
+\paragraph{UFBR (de \archivo{docs/PENDIENTE.md}).}
+\begin{itemize}
+  \pendiente Hito R: desempatar por USB (fabricante, producto, serie) las
+    tarjetas con el mismo chip; la PYNQ-Z2, Arty Z7-20 y Zybo Z7-20 llevan el
+    mismo xc7z020.
+  \pendiente Catálogo: importar los 15 archivos de LiteX-boards que hoy fallan y
+    separar los LED RGB que LiteX mete en \texttt{user\_led}.
+  \pendiente Backends libres para iCE40, ECP5 y Gowin (falta una placa para
+    probarlos).
+  \pendiente Compilar varios archivos VHDL, no solo el de la entidad superior.
+  \pendiente Decidir si los pines de LiteX-boards siguen contando como
+    \texttt{documented}.
+  \pendiente Decidir si se reporta a openXC7 el fallo no determinista de
+    \texttt{fasm2frames}.
+\end{itemize}
+
+\paragraph{Sistema de adquisición (visión a futuro).}
+\begin{itemize}
+  \pendiente Diseñar en VHDL el contador multicanal sincronizado con el
+    transductor de velocidad y simularlo en VHDLLearn.
+  \pendiente Definir el enlace FPGA $\to$ PC (tipo de puerto y formato del
+    espectro) y su lectura en Interactive\_Moss.
+  \pendiente Alimentar el editor de componentes con el espectro en vivo, además
+    de los archivos.
+  \pendiente Evaluar llamar a UFBR como biblioteca desde Interactive\_Moss para
+    programar la FPGA.
+\end{itemize}
+
+\end{document}
