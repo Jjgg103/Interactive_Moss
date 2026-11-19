@@ -751,7 +751,7 @@ frente a hematita y permalloy.
 Tras calibrar, el panel derecho de la ventana muestra el candidato elegido refinado con Nexus.
 Se elige una componente y se modifica, como en Recoil, pero el espectro se recalcula con el
 cálculo completo de Nexus cada vez que se mueve un control, como en la ventana interactiva. Hay
-dos formas de modificarla:
+tres formas de modificarla:
 \begin{itemize}
   \item \emph{Mod Nexus}: los parámetros de Nexus en bruto (IS, QS o $2\varepsilon$, campo,
     ángulos, isotropía, $\eta$, ensanchamiento, espesor de la fase y factor $f$).
@@ -762,9 +762,41 @@ dos formas de modificarla:
     $\theta_D$ que da el $f$ refinado y el campo de saturación que da el campo refinado a la
     temperatura de la medida. Así, al subir la temperatura se ve cómo baja $f$, cómo se
     desplaza el IS por el Doppler de segundo orden y cómo cae el campo.
+  \item \emph{Mod Simple}: los controles de Recoil~\cite{recoil} sobre los mismos parámetros
+    de Nexus: el campo H, la razón de áreas (A2/A3 del sextete o A+/A$-$ del doblete, o
+    «Polvo»), los acoplamientos de las distribuciones y las restricciones entre componentes
+    (más abajo).
 \end{itemize}
 Los parámetros marcados como «libre» se ajustan con Nexus desde los valores puestos a mano, y
 \emph{Restaurar} vuelve al refinamiento.
+
+\paragraph{Acoplamientos.} En una componente con distribución (de QS en un doblete, de campo en
+un sextete), el IS puede variar a lo largo de ella, como en el análisis por distribuciones de
+Recoil~\cite{recoil}: en sitios desordenados, los entornos con más QS o más campo suelen tener
+también otro IS. Con $x$ el parámetro distribuido y $\bar x$ su media,
+\[
+  \mathrm{IS}(x) = \overline{\mathrm{IS}} + \delta_1\,(x - \bar x), \qquad
+  \varepsilon(B) = \bar\varepsilon + \varepsilon_1\,(B - \bar B),
+\]
+con $\varepsilon_1$ solo en el sextete. $\delta_1$ es adimensional en el doblete y va en mm/s
+por T en el sextete. Se centra en la media (Recoil usa $\delta_0 + \delta_1 x$) para que
+$\overline{\mathrm{IS}}$ siga siendo el IS medio y no se mueva al cambiar $\delta_1$. El efecto
+se ve en la forma: con $\delta_1 = 1/2$ en un doblete, la línea de la izquierda
+($\mathrm{IS} - \mathrm{QS}/2$) no cambia a lo largo de la distribución y queda estrecha, y la
+de la derecha se ensancha el doble. Nexus no acopla dos parámetros en una distribución, así que
+una componente acoplada se calcula como 31 sitios, en los puntos y con los pesos de la gaussiana
+de Nexus; sin acoplamiento el resultado es idéntico al de la distribución de Nexus. $\sigma$,
+$\delta_1$ y $\varepsilon_1$ se pueden ajustar.
+
+\paragraph{Restricciones entre componentes.} Un parámetro de una componente puede ligarse al
+mismo parámetro de otra: $p_j = k\,p_i + c$. Así se imponen, como en Recoil, la misma anchura
+en dos sitios ($k = 1$, $c = 0$), una diferencia fija de IS ($c \neq 0$) o una proporción
+($k \neq 1$). Se pueden ligar el IS, el QS o $\varepsilon$, el campo, $\eta$, el
+ensanchamiento, $\sigma$, $\delta_1$ y $\varepsilon_1$. El parámetro ligado sigue a su
+referencia al mover los controles (en los tres modos) y en el ajuste: se pasa a Nexus como una
+restricción de igualdad que se reevalúa en cada paso, de modo que ajustar la referencia mueve
+las dos. Un parámetro ligado no puede servir de referencia a otro, lo que evita cadenas y
+ciclos.
 
 Si al espectro le falta algo (una fase minoritaria que la descomposición no separó, por
 ejemplo), en el panel izquierdo, \emph{Añadir componente}, se elige el tipo (singlete, doblete,
@@ -779,8 +811,8 @@ saturación de Nexus, y una ventana Tkinter aparte quedaría desconectada de las
 más en redibujar (unos 40\,ms con Matplotlib) que en calcular. Por eso la interfaz y el dibujo
 están en Java y el cálculo en un proceso de Python que se queda abierto mientras existe la
 ventana (\texttt{moss\_engine editor}). Cada recálculo, con la curva de cada componente sola y
-el $\chi^2$, tarda unos 4\,ms. Si los controles se mueven más rápido, solo se calcula el
-último cambio.
+el $\chi^2$, tarda unos 4\,ms (unos 11\,ms con una componente acoplada). Si los controles se
+mueven más rápido, solo se calcula el último cambio.
 
 \subsection{Otros isótopos}
 \label{sec:isotopos}
@@ -1032,6 +1064,17 @@ como un material nuevo. \emph{Refinar con Nexus} y \emph{Comparar con Nexus} abr
 del ajuste completo en otra ventana. A la derecha, el editor de componentes
 (sección~\ref{sec:editor}). Todo se explica en la sección~\ref{sec:analisis}.
 
+\paragraph{Mod Simple.} El editor de componentes tiene un tercer modo, junto a Mod Nexus y Mod
+Physic, con los controles de Recoil: razón de áreas, acoplamientos $\delta_1$ y $\varepsilon_1$
+en las distribuciones y restricciones $k\,p + c$ entre componentes, que se respetan al
+recalcular y al ajustar con Nexus (sección~\ref{sec:editor}). La anchura $\sigma$ de las
+distribuciones también se puede ajustar ahora.
+
+\paragraph{Valores por defecto.} Una simulación nueva empieza con Fe$_2$O$_3$ y $^{57}$Fe. Antes
+empezaba con los primeros de cada lista (Ag y Dy161), que no tienen resonancia: el espectro
+salía plano y el eje Y tenía todas las marcas iguales. Ahora, con un espectro plano, el eje
+abre un margen.
+
 \subsection{Organización del proyecto}
 \begin{itemize}
   \item Repositorio git con \archivo{.gitignore} (excluye \archivo{build/},
@@ -1070,6 +1113,9 @@ Commit & Descripción \\
 \commit{bae6a0e} & Otros isótopos ($^{119}$Sn y los de transición $1/2 \rightarrow 3/2$) \\
 \commit{e67e12a} & Comparación de candidatos con Nexus \\
 \commit{74dce87} & Biblioteca revisada con el Mössbauer Mineral Handbook \\
+\commit{41f7395} & Fe$_2$O$_3$ y $^{57}$Fe por defecto; eje Y con espectros planos \\
+\commit{e435e91} & Mod Simple en el motor: restricciones y acoplamientos \\
+\commit{f674733} & Mod Simple en la ventana del editor \\
 \bottomrule
 \end{tabular}
 \caption{Commits de la revisión, en orden.}
@@ -1126,7 +1172,7 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
   \item \textbf{Ventana interactiva}: arranca en los dos modos con los valores que recibe de
     la línea de comandos (en modo físico, con 77\,K y las propiedades del hierro).
   \item \textbf{Análisis de espectros: pruebas automáticas.} \texttt{python -m pytest
-    python/tests} ejecuta 39 pruebas en unos 40\,s. Comprueban la calibración (con una no
+    python/tests} ejecuta 61 pruebas en unos 50\,s (21 de ellas, del Mod Simple). Comprueban la calibración (con una no
     linealidad simulada), el plegado, las incertidumbres (el valor real dentro de $3\sigma$), la
     referencia, la escala y la temperatura libres, el filtro por fórmula, la razón de áreas, las
     distribuciones, los isótopos, el refinamiento y la comparación. Los espectros de prueba se
@@ -1145,6 +1191,15 @@ ejecutaron en un servidor X virtual (\texttt{xvfb}), manejando los componentes S
     empeora el $\chi^2$, el ajuste lo recupera y \emph{Restaurar} vuelve al refinamiento) y un
     arnés en \texttt{xvfb} con la ventana real: pasar a Mod Physic no cambia el espectro, ni
     tampoco ir a 600\,K y volver a 295\,K; al cerrar la ventana no queda ningún proceso.
+  \item \textbf{Mod Simple}: pruebas automáticas de que una componente acoplada con
+    $\delta_1 = \varepsilon_1 = 0$ da exactamente el espectro de la distribución de Nexus, de
+    que el ajuste recupera $\delta_1$, $\varepsilon_1$ y $\sigma$ y de que las restricciones se
+    respetan al recalcular y al ajustar (con datos generados con IS$_2$ = IS$_1$ + 0.3 y la
+    misma anchura, ajustar IS$_1$ y la anchura recupera los cuatro valores). En la ventana real:
+    ligar la anchura de una componente a la de otra con $c = 0.1$ y ajustar la de referencia
+    (0.941) deja la ligada en 1.04. Si el ajuste parte lejos de la solución, el optimizador de
+    Nexus puede detenerse antes (pasaba ya antes de este cambio, con los mismos números):
+    repetir \emph{Ajustar libres} lo completa.
 \end{itemize}
 
 %======================================================================
@@ -1206,6 +1261,8 @@ Abrir el editor de componentes & 4 a 10\,s & Arrancar el motor, descomponer y re
   candidato; en segundo plano, tras calibrar. \\
 Mover un control del editor & $\approx 4$\,ms & Un cálculo de Nexus del modelo y uno por
   componente; con los controles en movimiento, solo el último cambio. \\
+Ídem con una componente acoplada & $\approx 11$\,ms & Esa componente se calcula como 31
+  sitios; un ajuste con ella, menos de 0.1\,s. \\
 \bottomrule
 \end{tabularx}
 \caption{Tiempo de cada acción en el equipo de desarrollo (motor sin empaquetar).}
@@ -1296,7 +1353,12 @@ ventana \emph{Interactive}.
     probaron: el de Windows, en una máquina virtual con Windows 10, actualiza la 1.1.0 y se
     instala también desde cero; el motor, la ventana y el lanzador funcionan, y al cerrar la
     aplicación ya no quedan motores abiertos que bloqueen una actualización. El instalador no está firmado, así que Windows
-    avisa de un editor desconocido.
+    avisa de un editor desconocido. El Mod Simple es posterior: no está en estos instaladores.
+  \item \textbf{Mod Simple}: probado en Linux con Nexus 2.0; falta comprobar en Windows las
+    restricciones de igualdad con Nexus 1.2.0 (existen desde la 1.1.0). No hay restricciones de
+    razón de áreas entre sitios (los pesos de los sitios de una fase quedan fijos en el
+    editor), cada distribución tiene una sola gaussiana y las restricciones no se guardan al
+    cerrar la ventana.
   \item \textbf{Windows y Nexus 1.2.0}: \texttt{listar} genera los datos con Nexus 1.2.0
     (\texttt{nexus.theory.LambMoessbauerDebye} existe). Nexus 1.2.0 no da la abundancia natural
     en el isótopo; se toma la del elemento puro de su biblioteca. Los espectros difieren de los
@@ -1350,15 +1412,17 @@ ventana \emph{Interactive}.
         mitad del espectro se toma como la rama que sube.
     \end{itemize}
   \item \textbf{Detalles menores}: \archivo{pom.xml} mínimo (el build real son los
-    scripts), variables con nombre \texttt{voltajes} en
-    \archivo{SpectrumPanel.java}, y el isótopo por defecto al arrancar (Dy161)
-    no corresponde al material por defecto (Ag).
+    scripts; su versión sigue en \texttt{1.0-SNAPSHOT}) y variables con nombre
+    \texttt{voltajes} en \archivo{SpectrumPanel.java}.
 \end{itemize}
 
 %======================================================================
 \section{Recomendaciones}
 
 \begin{enumerate}
+  \item Generar la versión 1.2.0 con el Mod Simple y probarla en la máquina virtual de Windows
+    (Nexus 1.2.0); después, añadir al Mod Simple las restricciones de razón de áreas entre
+    sitios y las distribuciones con varias gaussianas, como en Recoil.
   \item Probar los instaladores 1.1.1 en equipos reales (no solo en la máquina virtual) y
     medir los tiempos en Windows; firmar el instalador para evitar el aviso de editor
     desconocido.

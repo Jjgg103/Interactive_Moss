@@ -147,8 +147,9 @@ hiperfinos; el programa calcula el espectro y lo dibuja. Hay cuatro formas de tr
     describe en componentes y lo compara con una biblioteca de huellas de materiales;
     \emph{Refinar} y \emph{Comparar con Nexus} ajustan los candidatos con el cálculo completo
     y dan la fracción de cada fase. A la derecha, el editor de componentes permite modificar
-    cada componente (con los parámetros de Nexus o con los controles físicos) y ver el
-    espectro recalculado por Nexus al momento.
+    cada componente (con los parámetros de Nexus, con los controles físicos o, en Mod Simple,
+    con los de Recoil: razón de áreas, acoplamientos $\delta_1$ y $\varepsilon_1$ y
+    restricciones entre componentes) y ver el espectro recalculado por Nexus al momento.
 \end{itemize}
 
 \begin{table}[H]
@@ -398,7 +399,7 @@ Interactive_Moss/
 │       ├── GraficoSolapamiento.java  gráfica del solapamiento (Java2D)
 │       ├── GraficoAjuste.java        gráfica de la verificación: datos, ajuste, componentes
 │       ├── VerificarEspectro.java    comandos verificar/refinar/comparar y lectura del informe
-│       ├── EditorComponentes.java    editor de componentes (Mod Nexus / Mod Physic, ajuste)
+│       ├── EditorComponentes.java    editor de componentes (Mod Nexus / Physic / Simple, ajuste)
 │       ├── MotorEditor.java          proceso permanente "moss_engine editor" y su protocolo
 │       └── TxT_Reader.java           lectura de archivos de texto
 ├── python/
@@ -845,15 +846,18 @@ gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
     encarga al hilo del editor \metodo{calcularPendiente}. Si llegan más cambios mientras se
     calcula, solo se calcula el último. Cada carga sube \texttt{generacion}, y las respuestas de
     una generación anterior se descartan.
-  \item \texttt{calcular} lleva los 11 valores de Nexus de cada componente
-    (\texttt{MotorEditor.CLAVES}); \metodo{Editor.curvas} reconstruye las capas, calcula el
+  \item \texttt{calcular} lleva los 13 valores de cada componente
+    (\texttt{MotorEditor.CLAVES}: los 11 de Nexus más $\delta_1$ y $\varepsilon_1$); el motor
+    aplica las restricciones y \metodo{Editor.curvas} reconstruye las capas, calcula el
     modelo, la curva de cada componente sola (su sitio en una capa con su parte del espesor de
     la fase) y el $\chi^2$ reducido. \metodo{mostrarCurvas} las pasa al \clase{GraficoAjuste},
     con la componente elegida resaltada.
   \item \emph{Ajustar libres} envía \texttt{ajustar} con las casillas «libre» de todas las
-    componentes (IS, QS, $\eta$, ensanchamiento, espesor y, en Mod Nexus, el campo). El motor
-    las marca como variables de \texttt{nx.Fit} (con la escala y el fondo) y responde el estado
-    con los errores (\texttt{error\_ajuste}). \emph{Restaurar} envía \texttt{restaurar}: vuelve
+    componentes (IS, QS, $\eta$, ensanchamiento, espesor, $\sigma$ de la distribución,
+    $\delta_1$, $\varepsilon_1$ y, salvo en Mod Physic, el campo), sin los parámetros ligados.
+    El motor las marca como variables de \texttt{nx.Fit} (con la escala y el fondo; las que no
+    están en ningún objeto de Nexus van como \texttt{external\_fit\_variables}) y responde el
+    estado con los errores (\texttt{error\_ajuste}). \emph{Restaurar} envía \texttt{restaurar}: vuelve
     al refinamiento, también la escala y el fondo, y quita las componentes añadidas.
   \item \emph{Añadir al espectro} (panel izquierdo, \clase{PanelDatosExperimentales}, visible
     tras calibrar y activo cuando el editor tiene un modelo: aviso \metodo{alCambiarModelo})
@@ -868,6 +872,20 @@ gráfico tal como se ve, sin el cursor y al doble de resolución, en un PNG.
     motor espera otro número de componentes); al terminar, \metodo{aplicarComponentes} añade o
     quita la \clase{Comp} (las demás conservan sus casillas y sus controles físicos), la elige
     y envía lo cambiado entretanto.
+  \item \textbf{Restricciones (Mod Simple).} \emph{Ligar} añade a la lista \texttt{reglas}
+    una \texttt{MotorEditor.Regla} (componente elegida $j$, parámetro, referencia $i$, $k$, $c$)
+    y \metodo{enviarReglas} manda la lista entera con \texttt{restringir j:clave=i*k+c;\ldots}
+    (\texttt{-} si no queda ninguna). \metodo{Editor.leer\_reglas} las comprueba (el tipo de
+    las dos componentes tiene el parámetro, no hay dos reglas sobre el mismo parámetro y un
+    ligado no sirve de referencia: no hay cadenas ni ciclos); si alguna falla, se queda con las
+    anteriores y responde \texttt{error=}. Si no, las guarda y responde el estado con los
+    ligados ya calculados y una línea \texttt{regla=j;clave;i;k;c} por regla. Java copia los
+    valores, quita las casillas «libre» de los ligados y desactiva sus controles en los tres
+    modos (\metodo{mostrarLigados}). Al mover un control, \metodo{cambio} aplica las reglas en
+    Java (\metodo{aplicarReglas}) para que los ligados se vean al momento; el motor las vuelve a
+    aplicar en \metodo{leer\_componentes}, así que el valor que manda Java para un ligado no
+    cuenta. \texttt{quitar} renumera las reglas (y borra las de la quitada); \texttt{restaurar}
+    conserva las de las componentes del refinamiento; \texttt{cargar} las borra.
   \item Al cerrar la ventana, \metodo{cerrar} envía \texttt{salir}. Si Java termina sin
     hacerlo, el motor acaba solo al cerrarse su entrada estándar.
 \end{enumerate}
@@ -1625,9 +1643,9 @@ Estado & \texttt{motor}, \texttt{hilo} (un único hilo para hablar con él),
   \texttt{pendiente} y \texttt{generacion} (cálculos en curso), \texttt{inicial} y
   \texttt{estado} (\texttt{MotorEditor.Estado}), \texttt{comps} (cada componente: sus
   valores de Nexus \texttt{v} y su estado físico: IS a $T_0$, $\theta_D$, spin, $T$ de orden,
-  campo de saturación, polvo, A2/A3, A+/A$-$, casillas «libre»), \texttt{modoFisico} y las
-  condiciones de la medida (\texttt{temperatura}, \texttt{campoExterno},
-  \texttt{anguloCampo}). \\
+  campo de saturación, polvo, A2/A3, A+/A$-$, casillas «libre»), \texttt{modoFisico},
+  \texttt{modoSimple}, las restricciones (\texttt{reglas}) y las condiciones de la medida
+  (\texttt{temperatura}, \texttt{campoExterno}, \texttt{anguloCampo}). \\
 Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
   \clase{ControlesFisicos} (\metodo{leerPares} de los archivos de datos); lo crea
   \clase{VentanaEspectroCargado}. \\
@@ -1643,6 +1661,17 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
     Nexus con las fórmulas de \clase{ControlesFisicos}: $\mathrm{IS} = \mathrm{IS}(T_0) +
     \delta_\mathrm{SOD}(T) - \delta_\mathrm{SOD}(T_0)$, $f(T)$ de Debye, campo interno de
     Brillouin combinado con el externo.
+  \item \textbf{Mod Simple}, como en Recoil, sobre los mismos valores de Nexus que Mod Nexus
+    (cambiar entre los dos no cambia nada): campo H, «Polvo» y la razón de áreas de la forma
+    actual (A2/A3 si tiene campo, A+/A$-$ si tiene QS), que \metodo{fijarRazon} traduce a
+    $\theta$ y $\beta$ con las fórmulas de \clase{FisicaMossbauer} y quita el polvo; en las
+    componentes con distribución, $\delta_1$ (adimensional en el doblete, mm/s por T en el
+    sextete) y $\varepsilon_1$ (solo en el sextete). Debajo, «Restricciones entre
+    componentes»: la lista de reglas, cada una con su botón \emph{$\times$}
+    (\metodo{quitarRegla}), y «Ligar \emph{parámetro} al de \emph{componente} $\times k + c$».
+    El desplegable de parámetros solo ofrece los que tiene el tipo de la componente
+    (\metodo{admite}, la copia de \metodo{editor.admite}) y no están ya ligados; el de
+    referencias, las otras componentes con ese parámetro sin ligar.
   \item \metodo{derivarFisicos} (al entrar en Mod Physic o cargar en él): elige los controles
     físicos que reproducen los valores de Nexus a la temperatura actual, para que el cambio de
     modo no cambie el espectro: $\theta_D$ por bisección para que $f(T)$ sea el $f$ actual, el
@@ -1650,7 +1679,7 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
     de orden salen de \archivo{MagnetismoMateriales.txt} por el material de Nexus de la fase;
     si no está (o no da campo a esa temperatura) y la componente tiene campo, se suponen
     $S = 5/2$ y 950\,K, y el panel lo avisa.
-  \item Comunes a los dos modos: IS (en Mod Physic, el de la temperatura del refinamiento),
+  \item Comunes a los tres modos: IS (en Mod Physic, el de la temperatura del refinamiento),
     QS o $2\varepsilon$, $\eta$, ensanchamiento (múltiplos de la anchura natural, el
     \texttt{broadening} de Nexus), anchura de la distribución si la hay y espesor de la fase.
   \item Todos los controles están en todas las componentes, sea cual sea su tipo en el ajuste:
@@ -1661,7 +1690,8 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
     los dobletes del ajuste, cuyo $\beta$ sale de A+/A$-$.
   \item La clase interna \clase{Fila}: nombre, slider de 1000 pasos sobre un intervalo
     alrededor del valor, campo de texto (acepta cualquier valor y amplía el intervalo) y,
-    en los parámetros ajustables, la casilla «libre».
+    en los parámetros ajustables, la casilla «libre». \metodo{setLigado} la desactiva entera
+    y pone la regla en la ayuda del campo.
   \item Componentes añadidas: las de índice \texttt{originales} o mayor; solo ellas muestran
     \emph{Quitar componente}. En Mod Physic, sus controles físicos se derivan al añadirlas
     (\metodo{derivarFisicos}, sin tocar el campo externo de la medida).
@@ -1673,10 +1703,12 @@ Habla con & \clase{MotorEditor}, \clase{GraficoAjuste}, \clase{FisicaMossbauer},
 
 El proceso \texttt{moss\_engine editor} y su protocolo. \metodo{iniciar} lo lanza en la carpeta
 de trabajo, desvía su salida de errores (los mensajes del motor y de Nexus) a la consola y
-espera \texttt{listo}. \metodo{cargar}, \metodo{calcular}, \metodo{ajustar}, \metodo{anadir}, \metodo{quitar} y \metodo{restaurar}
-envían una línea y leen hasta \texttt{fin}; una línea \texttt{error=} se convierte en
-\texttt{IOException}. \texttt{record}s: \texttt{Fase}, \texttt{Componente} (tipo, fase,
-peso y los valores de \texttt{CLAVES}), \texttt{Curvas} y \texttt{Estado}. Los métodos
+espera \texttt{listo}. \metodo{cargar}, \metodo{calcular}, \metodo{ajustar}, \metodo{anadir},
+\metodo{quitar}, \metodo{restaurar} y \metodo{restringir} envían una línea y leen hasta
+\texttt{fin}; una línea \texttt{error=} se convierte en \texttt{IOException}.
+\texttt{record}s: \texttt{Fase}, \texttt{Componente} (tipo, fase, peso y los valores de
+\texttt{CLAVES}), \texttt{Regla} (con \metodo{texto}, la forma \texttt{j:clave=i*k+c} del
+protocolo), \texttt{Curvas} y \texttt{Estado} (con las reglas que devuelve el motor). Los métodos
 bloquean: se llaman solo desde el hilo del editor.
 
 %----------------------------------------------------------------------
@@ -2103,6 +2135,32 @@ siempre al final: \texttt{originales} guarda cuántas componentes y fases tenía
 \texttt{CLAVES}; el espesor y $f$ se toman de la primera componente de cada fase. Un error en
 una petición se responde con \texttt{error=} y el proceso sigue.
 
+\textbf{Mod Simple.} \texttt{restringir} guarda las reglas (\texttt{self.reglas}, tuplas
+$(j, \text{clave}, i, k, c)$; ver \metodo{leer\_reglas} y \metodo{aplicar}). Se pueden ligar
+las claves de \texttt{LIGABLES} (IS, QS, campo, $\eta$, ensanchamiento, $\sigma$,
+$\delta_1$, $\varepsilon_1$) entre componentes que las tengan (\metodo{admite}). El modelo se
+construye en dos pasos:
+\begin{itemize}
+  \item \metodo{parametros}: una \texttt{nx.Var} por cada parámetro ligable no ligado de cada
+    componente (las que se ajustan) y una función que da el valor de cualquiera, ligado o no
+    ($k \cdot$ el de la referencia $+ c$).
+  \item \metodo{sitios}: los \texttt{nx.Hyperfine} de una componente. Sin acoplamiento, uno, con
+    las variables no ligadas puestas directamente (se apuntan en \texttt{adjuntas}) y, para los
+    ligados, una variable con restricción de igualdad (\texttt{nx.Var(\ldots, equality=f)}) que
+    Nexus reevalúa en cada paso del ajuste. La FWHM de la distribución sigue igual a
+    $\sigma$ ($2.3548\,\sigma$), así que $\sigma$ también se ajusta. Con $\delta_1$ o
+    $\varepsilon_1$ distintos de 0 (o libres), la distribución se calcula como
+    \texttt{PUNTOS\_DISTRIBUCION} (31) sitios en los puntos $u_k\sigma$ con los pesos de la
+    gaussiana de Nexus (\metodo{puntos\_gaussiana}): QS o campo $= \bar x + u_k\sigma$,
+    IS $= \overline{\mathrm{IS}} + \delta_1 u_k \sigma$ y, en el sextete,
+    $\varepsilon = \bar\varepsilon + \varepsilon_1 u_k \sigma$, todos con igualdades. Con
+    $\delta_1 = \varepsilon_1 = 0$ el espectro es idéntico al de la distribución de Nexus.
+\end{itemize}
+En \texttt{ajustar}, las variables pedidas que no van en ningún objeto (las de las componentes
+acopladas, $\sigma$, $\delta_1$, $\varepsilon_1$) se pasan a \texttt{nx.Fit} como
+\texttt{external\_fit\_variables}. Pedir un ligado da un error que nombra su referencia. Una
+$\sigma$ libre que vale 0 empieza en un cuarto de \texttt{SIGMA\_ANADIDA}.
+
 \subsection{\archivo{fisica.py}: modelos físicos}
 
 Las fórmulas de Debye (\metodo{lamb\_moessbauer}, \metodo{doppler\_segundo\_orden}), Brillouin
@@ -2112,13 +2170,18 @@ las de las áreas de los picos (\metodo{razon\_sextete}, \metodo{angulo\_sextete
 copiadas), \archivo{analisis.py} y \archivo{refinar.py}. Son las mismas que
 \clase{FisicaMossbauer}: un cambio aquí hay que repetirlo allí.
 
-\subsection{\archivo{tests/test\_analisis.py}: pruebas}
+\subsection{\archivo{tests/test\_analisis.py} y \archivo{tests/test\_editor.py}: pruebas}
 
 40 pruebas con pytest (sección~\ref{sec:pruebas}). Las funciones auxiliares
 \metodo{analizar}, \metodo{cuentas} (espectro con el modelo rápido y ruido de Poisson),
 \metodo{espectro\_nexus} (calculado con Nexus, independiente del modelo rápido),
 \metodo{componentes\_de} (los sitios de una huella a una temperatura) y \metodo{huella}
 permiten escribir pruebas nuevas en pocas líneas.
+
+\archivo{test\_editor.py} (21 pruebas, 2\,s) prueba el Mod Simple sin el análisis: la función
+\metodo{editor} monta un \clase{Editor} con las componentes dadas en una fase de hematita (o una
+fase por componente) y unos datos sin ruido calculados con él mismo, y \metodo{tokens} da sus
+valores en el formato del protocolo.
 
 %======================================================================
 \section{Nexus (C++), en resumen}
@@ -2465,6 +2528,9 @@ Líneas de un sextete $1/2\rightarrow3/2$ & $v = c\mu_N B(g_g m_g - g_e m_e)/E_\
   \archivo{analisis.py}, \metodo{isotopo\_desde\_datos} \\
 Componente con distribución & Voigt de igual área, $\sigma_j=|c_j|\sigma_B$ (sextete) o
   $\sigma_\text{QS}/2$ (doblete) & \metodo{anchos\_gaussianos}, \metodo{\_voigt} \\
+Acoplamientos (Mod Simple) & $\mathrm{IS}_k = \overline{\mathrm{IS}} + \delta_1 u_k\sigma$,
+  $\varepsilon_k = \bar\varepsilon + \varepsilon_1 u_k\sigma$ en 31 sitios &
+  \archivo{editor.py}, \metodo{sitios} \\
 Criterio de componentes & $\chi^2 + k\ln n$ (más el a priori de simetría) &
   \metodo{nuevo\_modelo}, \metodo{descomponer} \\
 Escala y referencia & $k\,o+\delta \approx r$, mínimos cuadrados ponderados &
@@ -2664,6 +2730,13 @@ Versión 1.1.0 & \archivo{refinar.py} (\metodo{abundancia\_natural}), \archivo{m
 Versión 1.1.1 & \clase{Interactive\_Moss}, \clase{VentanaEspectroCargado}, scripts de empaquetado
   & Al salir se cierran los \archivo{moss\_engine} que sigan abiertos (en Windows bloqueaban
   los archivos de la instalación al actualizar); más extensiones al cargar espectros. \\
+Valores por defecto & \clase{Material\_Selector}, \clase{Isotope\_Selector}, \clase{SpectrumPanel}
+  & Fe$_2$O$_3$ y Fe57 al abrir una simulación (antes Ag y Dy161, sin resonancia); con un
+  espectro plano, el eje Y abre un margen en lugar de dividir por cero. \\
+Mod Simple & \archivo{editor.py} (\texttt{restringir}, \metodo{parametros}, \metodo{sitios}),
+  \archivo{tests/test\_editor.py} (nueva), \clase{EditorComponentes}, \clase{MotorEditor}
+  & Controles como los de Recoil: razón de áreas, acoplamientos $\delta_1$ y $\varepsilon_1$ y
+  restricciones $k\cdot x + c$ entre componentes, aplicadas al recalcular y en el ajuste. \\
 \bottomrule
 \end{longtable}
 
@@ -2835,8 +2908,8 @@ QS en \texttt{INTERVALOS\_ISOTOPO} y su material genérico en \texttt{MATERIAL\_
 \section{Pruebas y verificación}
 
 \label{sec:pruebas}
-\textbf{Pruebas automáticas del análisis.} \archivo{python/tests/test\_analisis.py} tiene 40
-pruebas (unos 50\,s):
+\textbf{Pruebas automáticas del análisis y del editor.} \archivo{python/tests/} tiene 61
+pruebas (unos 50\,s): 40 en \archivo{test\_analisis.py} y 21 en \archivo{test\_editor.py}:
 \begin{lstlisting}[language=bash]
 cd ~/NetBeansProjects/Interactive_Moss
 ~/anaconda3/bin/python -m pytest python/tests -q
@@ -2848,7 +2921,15 @@ simetría, las incertidumbres, la referencia, la escala y la temperatura libres,
 fórmula, la razón de áreas, las huellas a otra temperatura (con los datos del Mössbauer Mineral
 Handbook), las distribuciones, los isótopos ($^{119}$Sn), el refinamiento, la comparación y el
 protocolo del editor de componentes (cargar, recalcular con un IS cambiado, ajustarlo, añadir
-y quitar una componente y restaurar).
+y quitar una componente, restaurar y poner y quitar una restricción). Las del Mod Simple
+comprueban que los sitios discretos reproducen la distribución de Nexus (doblete y sextete,
+con $\delta_1$ y con $\varepsilon_1$), que $\delta_1 = \pm 1/2$ estrecha la línea izquierda o
+la derecha del doblete, que el ajuste recupera $\delta_1$, $\varepsilon_1$ y $\sigma$, que
+una regla se aplica al recalcular y arrastra al ligado en el ajuste (también entre componentes
+acopladas), los nueve casos de regla inválida y la renumeración al quitar una componente.
+Partiendo lejos de la solución, el optimizador de Nexus puede pararse antes de llegar (igual
+que antes del Mod Simple): la prueba de las reglas ajusta dos veces, como se haría en la
+ventana.
 Los espectros de prueba se calculan con Nexus, de forma independiente del modelo rápido. Las
 que necesitan Nexus se saltan si no está instalado.
 
@@ -2858,7 +2939,12 @@ $\alpha$-Fe): carga del candidato refinado en 4 a 10\,s (arranque del motor, des
 refinamiento), 30 movimientos seguidos de un slider atendidos en 1\,s, el paso a Mod Physic
 no cambia el $\chi^2$, la temperatura a 600\,K y de vuelta a 295\,K deja el mismo $\chi^2$,
 \emph{Ajustar libres} recupera el IS y \emph{Restaurar} el $\chi^2$ del refinamiento. Al cerrar la
-ventana no queda ningún proceso del motor.
+ventana no queda ningún proceso del motor. Mod Simple, con un arnés que maneja la ventana real
+(espectro simulado de $\alpha$-Fe y hematita): ligar el ensanchamiento de la 1 al de la 2 con
+$c = 0.1$ desactiva su control y lo pone a 1.10; ajustar el de la 2 (0.941) deja el de la 1 en
+1.04; un \texttt{sextete\_dist} añadido muestra $\delta_1$ y $\varepsilon_1$, y el botón
+\emph{$\times$} quita la regla también en el motor. Un recálculo con una componente acoplada (31
+sitios) tarda unos 11\,ms, frente a 6\,ms sin acoplar.
 
 \textbf{Comprobaciones manuales de la simulación.} No hay pruebas automáticas de la parte de
 simulación (Java y el subcomando \texttt{espectro}). Las comprobaciones hechas en la revisión fueron:
@@ -2918,7 +3004,13 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
     editar y quitar componentes), el acceso del escritorio, la simulación y la ventana
     Interactive funcionan, y al cerrar la aplicación no queda ningún \archivo{moss\_engine}.
     No está firmado: Windows avisa de un editor desconocido. Un instalador nuevo necesita otra
-    versión.
+    versión. \textbf{El Mod Simple no está en estos instaladores}: falta generar la 1.2.0 y
+    comprobar en Windows las igualdades de Nexus 1.2.0 (\texttt{nx.Var(\ldots, equality=)}),
+    que en Linux se probaron con Nexus 2.0.
+  \item \textbf{Mod Simple}: no hay restricciones de razón de áreas entre sitios (el editor no
+    deja cambiar el peso de un sitio en su fase), cada distribución tiene una sola gaussiana, y
+    las restricciones no se guardan al cerrar la ventana. El análisis automático
+    (\archivo{analisis.py}) no las usa: solo el editor.
   \item \texttt{listar} funciona con Nexus 1.2.0 (el build de Windows lo ejecuta y se detiene si
     falla), incluido \texttt{nexus.theory.\allowbreak LambMoessbauerDebye}.
   \item Modelos físicos aproximados: campo medio, un sitio por material, spin-flop
@@ -2953,8 +3045,6 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
   \item Los números de ventana empiezan en 1 en cada sesión: \archivo{Spectrum\_1.txt} de una
     sesión anterior se sobrescribe (las ventanas no lo cargan al abrir, así que no se
     confunden).
-  \item El isótopo inicial (Dy161) no corresponde al material inicial (Ag); hay que
-    usar \emph{Ajustar isótopo} en cada ventana nueva.
   \item \metodo{SpectrumPanel.cargarDesdeArchivo} ya no se usa.
   \item Las áreas de los picos usan las fórmulas de una transición 1/2\,\flecha\,3/2 en
     muestra delgada. Con otros isótopos (la interfaz lo avisa) solo fijan los ángulos, y con
@@ -2965,8 +3055,6 @@ Para probar el solapamiento sin la interfaz, basta un JSON como el de la secció
   \item Con la muestra orientada por textura (sin «Polvo»), A2/A3 y A+/A$-$ fijan a la vez el
     ángulo entre el campo y el eje del EFG, que en una interacción combinada mueve las
     líneas además de cambiar sus áreas. En un polvo se usa campo paralelo al EFG.
-  \item \clase{SpectrumPanel} divide por $(\max-\min)$: un espectro completamente plano
-    (material sin isótopo resonante) produce una escala infinita y la curva no se dibuja bien.
   \item Avisos menores de \texttt{javac -Xlint} (comentarios de documentación
     sueltos, \texttt{serialVersionUID}) sin efecto en el funcionamiento.
 \end{itemize}
