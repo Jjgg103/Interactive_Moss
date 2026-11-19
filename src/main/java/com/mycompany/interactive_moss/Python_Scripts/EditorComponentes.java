@@ -47,7 +47,11 @@ import javax.swing.SwingUtilities;
  *   áreas de los picos. El IS, el campo y el factor f salen de ellos; al entrar en este modo se
  *   eligen de forma que el espectro no cambie (θ Debye que da el f actual, campo de saturación
  *   que da el campo actual).
- * IS, QS, η, ensanchamiento, distribución y espesor son comunes a los dos modos. Los parámetros
+ * - «Mod Simple»: los controles de Recoil sobre los parámetros de Nexus: campo H, razón de áreas
+ *   (A2/A3 o A+/A−), acoplamientos δ₁ (IS) y ε₁ (ε) al parámetro distribuido, y restricciones que
+ *   ligan un parámetro de una componente al de otra (k·valor + c). Las restricciones valen en los
+ *   tres modos (los parámetros ligados quedan desactivados), pero solo se editan aquí.
+ * IS, QS, η, ensanchamiento, distribución y espesor son comunes a los tres modos. Los parámetros
  * marcados como «libre» se pueden ajustar con Nexus desde los valores puestos a mano.
  *
  * Se pueden añadir componentes que no estaban en el ajuste (anadir, desde el panel de datos
@@ -55,7 +59,10 @@ import javax.swing.SwingUtilities;
  */
 public class EditorComponentes extends JPanel {
     private static final int IS = 0, QS = 1, CAMPO = 2, THETA = 3, BETA = 4, ISO = 5, ETA = 6, ENS = 7, SIGMA = 8,
-            ESPESOR = 9, F = 10;
+            ESPESOR = 9, F = 10, D1 = 11, E1 = 12;
+    // Los que se pueden ligar entre componentes (Mod Simple), con su nombre
+    private static final String[][] LIGABLES = {{"is", "IS"}, {"qs", "QS / ε"}, {"campo", "Campo H"}, {"eta", "η"},
+            {"ens", "Ensanch."}, {"sigma", "σ distrib."}, {"d1", "δ₁"}, {"e1", "ε₁"}};
     private static final String[] SPINS = {"0", "1/2", "1", "3/2", "2", "5/2", "3", "7/2"};
     // Un sextete de un material sin datos magnéticos: Fe³⁺ de alto spin con una temperatura de orden supuesta
     private static final String SPIN_SUPUESTO = "5/2";
@@ -115,7 +122,8 @@ public class EditorComponentes extends JPanel {
     private MotorEditor.Estado inicial, estado;
     private final List<Comp> comps = new ArrayList<>();
     private int seleccion, originales;   // originales: las del refinamiento; las de después, añadidas
-    private boolean modoFisico, cargando, cambiandoComponentes;
+    private boolean modoFisico, modoSimple, cargando, cambiandoComponentes;
+    private List<MotorEditor.Regla> reglas = new ArrayList<>();
     private final List<Runnable> alCambiarModelo = new ArrayList<>();
     private double temperatura, temperaturaRef, campoExterno, anguloCampo;
 
@@ -128,11 +136,12 @@ public class EditorComponentes extends JPanel {
     private final JButton botonQuitar = new JButton("Quitar componente");
     private final JRadioButton radioNexus = new JRadioButton("Mod Nexus", true);
     private final JRadioButton radioFisico = new JRadioButton("Mod Physic");
+    private final JRadioButton radioSimple = new JRadioButton("Mod Simple");
     private final Fila filaIs = new Fila("IS", "mm/s", "%.3f", "is");
     private final Fila filaQs = new Fila("QS", "mm/s", "%.3f", "qs");
     private final Fila filaEta = new Fila("Asimetría η", "", "%.2f", "eta");
     private final Fila filaEns = new Fila("Ensanch.", "×Γ₀", "%.2f", "ens");
-    private final Fila filaSigma = new Fila("σ distrib.", "", "%.3f", null);
+    private final Fila filaSigma = new Fila("σ distrib.", "", "%.3f", "sigma");
     private final Fila filaEspesor = new Fila("Espesor", "nm", "%.0f", "espesor");
     // Mod Nexus
     private final JPanel panelNexus = bloque("Parámetros de Nexus");
@@ -156,6 +165,23 @@ public class EditorComponentes extends JPanel {
     private final Fila filaAdoblete = new Fila("A+/A−", "", "%.2f", null);
     private final JLabel lblFisica = new JLabel();
     private final JLabel lblSupuesto = new JLabel();
+    // Mod Simple
+    private final JPanel panelSimple = bloque("Como en Recoil");
+    private final Fila filaCampoS = new Fila("Campo H", "T", "%.2f", "campo");
+    private final JCheckBox checkPolvoS = new JCheckBox("Polvo (orientaciones al azar)");
+    private final Fila filaRazonS = new Fila("A2/A3", "", "%.2f", null);
+    private final Fila filaD1 = new Fila("δ₁", "", "%.4f", "d1");
+    private final Fila filaE1 = new Fila("ε₁ (mm/s/T)", "", "%.4f", "e1");
+    private final JPanel panelReglas = bloque("Restricciones entre componentes");
+    private final JPanel listaReglas = new JPanel();
+    private final JComboBox<String> comboParam = new JComboBox<>();
+    private final JComboBox<String> comboRef = new JComboBox<>();
+    private final List<String> clavesParam = new ArrayList<>();
+    private final List<Integer> indicesRef = new ArrayList<>();
+    private final JTextField txtK = new JTextField("1", 4);
+    private final JTextField txtC = new JTextField("0", 4);
+    private final JButton botonLigar = new JButton("Ligar");
+    private String formaRazon = "";
     // Ajuste
     private final JButton botonAjustar = new JButton("Ajustar libres");
     private final JButton botonRestaurar = new JButton("Restaurar");
@@ -201,13 +227,17 @@ public class EditorComponentes extends JPanel {
         ButtonGroup modos = new ButtonGroup();
         modos.add(radioNexus);
         modos.add(radioFisico);
+        modos.add(radioSimple);
         radioNexus.setToolTipText("Modifica los parámetros de Nexus en bruto");
         radioFisico.setToolTipText("Modifica la componente con la temperatura, el campo externo, el cristal y las áreas de los picos");
-        radioNexus.addActionListener(e -> cambiarModo(false));
-        radioFisico.addActionListener(e -> cambiarModo(true));
+        radioSimple.setToolTipText("Controles como los de Recoil: áreas de los picos, acoplamientos δ₁ y ε₁ y restricciones entre componentes");
+        radioNexus.addActionListener(e -> cambiarModo(false, false));
+        radioFisico.addActionListener(e -> cambiarModo(true, false));
+        radioSimple.addActionListener(e -> cambiarModo(false, true));
         JPanel filaModos = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         filaModos.add(radioNexus);
         filaModos.add(radioFisico);
+        filaModos.add(radioSimple);
         izquierda(contenido, filaModos);
 
         JPanel comunes = bloque("Parámetros hiperfinos");
@@ -247,6 +277,46 @@ public class EditorComponentes extends JPanel {
         filaAdoblete.setAyuda("Razón entre las áreas de la línea de mayor y de menor velocidad del doblete");
         panelFisico.setVisible(false);
         izquierda(contenido, panelFisico);
+
+        panelSimple.add(filaCampoS.panel);
+        izquierda(panelSimple, checkPolvoS);
+        for (Fila f : new Fila[] {filaRazonS, filaD1, filaE1}) panelSimple.add(f.panel);
+        filaCampoS.setAyuda("Campo hiperfino (T)");
+        filaD1.setAyuda("Acoplamiento del IS al parámetro distribuido: IS = IS medio + δ₁·(QS − QS medio), "
+                + "o + δ₁·(H − H medio) con distribución de campo");
+        filaE1.setAyuda("Acoplamiento de ε al campo distribuido: ε = ε medio + ε₁·(H − H medio)");
+        checkPolvoS.setToolTipText("Orientaciones al azar: A2/A3 = 2 en el sextete y A+/A− = 1 en el doblete");
+        panelSimple.setVisible(false);
+        izquierda(contenido, panelSimple);
+
+        // Sin izquierda(): su altura cambia con las reglas (izquierda la fijaría a la de la lista vacía)
+        listaReglas.setLayout(new BoxLayout(listaReglas, BoxLayout.Y_AXIS));
+        listaReglas.setAlignmentX(0f);
+        panelReglas.add(listaReglas);
+        JPanel nueva1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        nueva1.add(new JLabel("Ligar"));
+        nueva1.add(comboParam);
+        nueva1.add(new JLabel("al de"));
+        nueva1.add(comboRef);
+        izquierda(panelReglas, nueva1);
+        JPanel nueva2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        nueva2.add(new JLabel("× k"));
+        nueva2.add(txtK);
+        nueva2.add(new JLabel("+ c"));
+        nueva2.add(txtC);
+        nueva2.add(botonLigar);
+        izquierda(panelReglas, nueva2);
+        comboParam.setToolTipText("Parámetro de esta componente que pasa a depender del de otra");
+        comboRef.setToolTipText("Componente de referencia: su parámetro manda (y es el que se ajusta)");
+        txtK.setToolTipText("Valor ligado = k × valor de la referencia + c");
+        txtC.setToolTipText("Valor ligado = k × valor de la referencia + c");
+        botonLigar.setToolTipText("Liga el parámetro: deja de poder moverse y ajustarse por sí solo");
+        comboParam.addActionListener(e -> {
+            if (!cargando) rellenarReferencias();
+        });
+        botonLigar.addActionListener(e -> ligar());
+        panelReglas.setVisible(false);
+        izquierda(contenido, panelReglas);
 
         botonAjustar.setToolTipText("Ajusta con Nexus los parámetros marcados como «libre» (de todas las componentes), "
                 + "desde los valores actuales; el resto queda fijo");
@@ -377,6 +447,7 @@ public class EditorComponentes extends JPanel {
     // Las componentes tras añadir o quitar una: las demás conservan lo hecho en los controles
     private void aplicarComponentes(MotorEditor.Estado e, int quitada) {
         estado = e;
+        reglas = new ArrayList<>(e.reglas());
         if (quitada >= 0) {
             comps.remove(quitada);
             seleccion = Math.min(quitada, comps.size() - 1);
@@ -470,7 +541,11 @@ public class EditorComponentes extends JPanel {
         List<String> libres = new ArrayList<>();
         for (int i = 0; i < comps.size(); i++) {
             for (String clave : comps.get(i).libres) {
-                if (!(modoFisico && clave.equals("campo"))) libres.add(i + ":" + clave);
+                if (modoFisico && clave.equals("campo")) continue;
+                if (reglaDe(i, clave) != null) continue;   // sigue a su referencia
+                // σ, δ₁ y ε₁ solo en las componentes que los tienen
+                if (Set.of("sigma", "d1", "e1").contains(clave) && !admite(comps.get(i).tipo, clave)) continue;
+                libres.add(i + ":" + clave);
             }
         }
         if (libres.isEmpty()) {
@@ -510,6 +585,7 @@ public class EditorComponentes extends JPanel {
         for (MotorEditor.Componente c : e.componentes()) comps.add(new Comp(c));
         originales = comps.size();
         estado = e;
+        reglas = new ArrayList<>(e.reglas());
         if (modoFisico) for (Comp c : comps) derivarFisicos(c);
         seleccion = 0;
         rellenarCombo();
@@ -564,6 +640,7 @@ public class EditorComponentes extends JPanel {
             if (modoFisico) c.is0 = c.v[IS] - dopplerRelativo(c);
         }
         estado = e;
+        reglas = new ArrayList<>(e.reglas());
         mostrarComponente();
         mostrarCurvas(e.curvas());
         List<String> partes = new ArrayList<>();
@@ -682,10 +759,12 @@ public class EditorComponentes extends JPanel {
         }
     }
 
-    private void cambiarModo(boolean fisico) {
-        if (fisico == modoFisico) return;
+    private void cambiarModo(boolean fisico, boolean simple) {
+        if (fisico == modoFisico && simple == modoSimple) return;
+        boolean entraFisico = fisico && !modoFisico;
         modoFisico = fisico;
-        if (fisico) {
+        modoSimple = simple;
+        if (entraFisico) {
             for (Comp c : comps) derivarFisicos(c);
         }
         mostrarComponente();
@@ -707,6 +786,7 @@ public class EditorComponentes extends JPanel {
         if (modoFisico) {
             for (Comp k : comps) aplicarFisicos(k);
         }
+        aplicarReglas();
         mostrarForma(c);
         mostrarResultadoFisico(c);
         programarCalculo();
@@ -753,6 +833,16 @@ public class EditorComponentes extends JPanel {
             habilitarAngulos();
         });
         filaA23.alCambiar = x -> cambio(() -> actual().razonSextete = Math.max(0, Math.min(4, x)));
+
+        filaCampoS.alCambiar = filaCampo.alCambiar;
+        checkPolvoS.addActionListener(e -> {
+            cambio(() -> actual().v[ISO] = checkPolvoS.isSelected() ? 1 : 0);
+            formaRazon = "";
+            mostrarForma(actual());
+        });
+        filaRazonS.alCambiar = x -> cambio(() -> fijarRazon(actual(), x));
+        filaD1.alCambiar = x -> cambio(() -> actual().v[D1] = x);
+        filaE1.alCambiar = x -> cambio(() -> actual().v[E1] = x);
         filaAdoblete.alCambiar = x -> cambio(() -> actual().razonDoblete = Math.max(0.6, Math.min(3, x)));
     }
 
@@ -781,8 +871,21 @@ public class EditorComponentes extends JPanel {
         filaSigma.panel.setVisible(c.tipo.endsWith("_dist"));
         filaEspesor.mostrar(c.v[ESPESOR], 0, Math.max(1000, 3 * c.v[ESPESOR]));
 
-        panelNexus.setVisible(!modoFisico);
+        panelNexus.setVisible(!modoFisico && !modoSimple);
         panelFisico.setVisible(modoFisico);
+        panelSimple.setVisible(modoSimple);
+        panelReglas.setVisible(modoSimple);
+        filaCampoS.mostrar(c.v[CAMPO], 0, Math.max(60, 1.5 * c.v[CAMPO]));
+        checkPolvoS.setSelected(c.v[ISO] > 0.5);
+        boolean distSextete = c.tipo.equals("sextete_dist");
+        double rango = distSextete ? 0.05 : 1.0;
+        // La unidad en el nombre: «mm/s/T» no cabe en la columna de unidades
+        filaD1.setNombre(distSextete ? "δ₁ (mm/s/T)" : "δ₁");
+        filaD1.mostrar(c.v[D1], c.v[D1] - rango, c.v[D1] + rango);
+        filaD1.panel.setVisible(c.tipo.endsWith("_dist"));
+        filaE1.mostrar(c.v[E1], c.v[E1] - 0.05, c.v[E1] + 0.05);
+        filaE1.panel.setVisible(distSextete);
+        formaRazon = "";
         filaCampo.mostrar(c.v[CAMPO], 0, Math.max(60, 1.5 * c.v[CAMPO]));
         filaTheta.mostrar(c.v[THETA], 0, 180);
         filaBeta.mostrar(c.v[BETA], 0, 180);
@@ -805,10 +908,12 @@ public class EditorComponentes extends JPanel {
         lblSupuesto.setVisible(c.supuesto);
 
         // La casilla «libre» del campo solo en Mod Nexus (en Mod Physic el campo sale de los controles)
-        for (Fila f : new Fila[] {filaIs, filaQs, filaEta, filaEns, filaEspesor, filaCampo}) {
+        for (Fila f : new Fila[] {filaIs, filaQs, filaEta, filaEns, filaEspesor, filaCampo, filaSigma, filaCampoS, filaD1, filaE1}) {
             f.libre.setSelected(c.libres.contains(f.claveLibre));
         }
         filaCampo.libre.setVisible(!modoFisico);
+        mostrarLigados();
+        rellenarReglas();
         habilitarAngulos();
         mostrarForma(c);
         mostrarResultadoFisico(c);
@@ -825,7 +930,197 @@ public class EditorComponentes extends JPanel {
         filaQs.setAyuda(c.v[CAMPO] > 0.05 ? "Con campo y el gradiente paralelo a él, el parámetro de Nexus es 2ε" : "Desdoblamiento cuadrupolar");
         String texto = forma.equals(c.base()) ? "" : "Ahora es un " + forma + " (en el ajuste, " + c.base() + ")";
         lblForma.setText(texto.isEmpty() ? " " : "<html><small><b>" + texto + "</b></small></html>");
+        // Mod Simple: la razón de áreas que corresponde a la forma actual (se pone al cambiar de forma)
+        String razon = c.v[CAMPO] > 0.05 ? "sextete" : Math.abs(c.v[QS]) > 0.005 ? "doblete" : "singlete";
+        if (!razon.equals(formaRazon)) {
+            formaRazon = razon;
+            boolean iso = c.v[ISO] > 0.5;
+            filaRazonS.panel.setVisible(!razon.equals("singlete"));
+            if (razon.equals("sextete")) {
+                filaRazonS.setNombre("A2/A3");
+                filaRazonS.setAyuda("Razón entre las áreas de las líneas 2 y 3 del sextete (3 : x : 1); "
+                        + "al cambiarla, la componente deja de ser de polvo");
+                filaRazonS.mostrar(iso ? 2.0 : FisicaMossbauer.razonSextete(c.v[THETA]), 0, 4);
+            } else if (razon.equals("doblete")) {
+                filaRazonS.setNombre("A+/A−");
+                filaRazonS.setAyuda("Razón entre las áreas de la línea de mayor y de menor velocidad del doblete; "
+                        + "al cambiarla, la componente deja de ser de polvo");
+                filaRazonS.mostrar(iso ? 1.0 : FisicaMossbauer.razonDoblete(c.v[BETA]), 0.6, 3);
+            }
+        }
         habilitarAngulos();
+    }
+
+    // Mod Simple: razón de áreas → ángulos de Nexus (como en los controles físicos), sin polvo
+    private void fijarRazon(Comp c, double r) {
+        c.v[ISO] = 0;
+        if (c.v[CAMPO] > 0.05) {
+            c.razonSextete = Math.max(0, Math.min(4, r));
+            c.v[THETA] = FisicaMossbauer.anguloSextete(c.razonSextete);
+            if (c.gradienteConCampo()) c.v[BETA] = c.v[THETA];
+        } else {
+            c.razonDoblete = Math.max(0.6, Math.min(3, r));
+            c.v[BETA] = FisicaMossbauer.anguloDoblete(c.razonDoblete);
+        }
+        checkPolvoS.setSelected(false);
+    }
+
+    // ------------------------------------------------------------ Restricciones (Mod Simple)
+
+    /** Si una componente del tipo dado tiene el parámetro (como editor.admite). */
+    private static boolean admite(String tipo, String clave) {
+        return switch (clave) {
+            case "qs" -> !tipo.startsWith("singlete");
+            case "campo" -> tipo.startsWith("sextete");
+            case "sigma", "d1" -> tipo.endsWith("_dist");
+            case "e1" -> tipo.equals("sextete_dist");
+            default -> true;
+        };
+    }
+
+    private static String nombreParametro(String clave) {
+        for (String[] l : LIGABLES) if (l[0].equals(clave)) return l[1];
+        return clave;
+    }
+
+    private MotorEditor.Regla reglaDe(int j, String clave) {
+        for (MotorEditor.Regla r : reglas) if (r.j() == j && r.clave().equals(clave)) return r;
+        return null;
+    }
+
+    private static String describir(MotorEditor.Regla r) {
+        String nombre = nombreParametro(r.clave());
+        String k = Math.abs(r.k() - 1) < 1e-12 ? "" : numero(r.k()) + " × ";
+        String c = Math.abs(r.c()) < 1e-12 ? "" : " " + (r.c() < 0 ? "−" : "+") + " " + numero(Math.abs(r.c()));
+        return String.format("%s de %d = %s%s de %d%s", nombre, r.j() + 1, k, nombre, r.i() + 1, c);
+    }
+
+    // Con 4 cifras significativas y sin ceros de más: 0.1, 1.25, 2
+    private static String numero(double x) {
+        return new java.math.BigDecimal(x).round(new java.math.MathContext(4)).stripTrailingZeros().toPlainString();
+    }
+
+    // Los valores de los parámetros ligados, a partir de los de su referencia (como en el motor)
+    private void aplicarReglas() {
+        for (MotorEditor.Regla r : reglas) {
+            if (r.j() >= comps.size() || r.i() >= comps.size()) continue;
+            int k = MotorEditor.CLAVES.indexOf(r.clave());
+            comps.get(r.j()).v[k] = r.k() * comps.get(r.i()).v[k] + r.c();
+        }
+    }
+
+    // Los controles de los parámetros ligados de la componente elegida, desactivados (en los tres modos)
+    private void mostrarLigados() {
+        Fila[] filas = {filaIs, filaQs, filaEta, filaEns, filaSigma, filaCampo, filaCampoS, filaD1, filaE1};
+        for (Fila f : filas) {
+            MotorEditor.Regla r = reglaDe(seleccion, f.claveLibre);
+            f.setLigado(r == null ? null : "Ligado: " + describir(r) + " (se quita en Mod Simple)");
+        }
+    }
+
+    // La lista de restricciones y los desplegables para añadir otra
+    private void rellenarReglas() {
+        listaReglas.removeAll();
+        if (reglas.isEmpty()) {
+            izquierda(listaReglas, new JLabel("<html><small>Ninguna.</small></html>"));
+        }
+        for (MotorEditor.Regla r : reglas) {
+            JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            JButton quitar = new JButton("✕");
+            quitar.setMargin(new java.awt.Insets(0, 4, 0, 4));
+            quitar.setToolTipText("Quita esta restricción");
+            quitar.addActionListener(e -> quitarRegla(r));
+            fila.add(quitar);
+            fila.add(new JLabel(describir(r)));
+            izquierda(listaReglas, fila);
+        }
+        Comp c = actual();
+        boolean antes = cargando;
+        cargando = true;
+        comboParam.removeAllItems();
+        clavesParam.clear();
+        if (c != null) {
+            for (String[] l : LIGABLES) {
+                if (admite(c.tipo, l[0]) && reglaDe(seleccion, l[0]) == null) {
+                    clavesParam.add(l[0]);
+                    comboParam.addItem(l[1]);
+                }
+            }
+        }
+        cargando = antes;
+        rellenarReferencias();
+        listaReglas.revalidate();
+    }
+
+    private void rellenarReferencias() {
+        comboRef.removeAllItems();
+        indicesRef.clear();
+        int p = comboParam.getSelectedIndex();
+        if (p >= 0) {
+            String clave = clavesParam.get(p);
+            for (int i = 0; i < comps.size(); i++) {
+                // Ni ella misma ni una cuyo parámetro ya está ligado (no hay cadenas)
+                if (i == seleccion || !admite(comps.get(i).tipo, clave) || reglaDe(i, clave) != null) continue;
+                indicesRef.add(i);
+                comboRef.addItem("componente " + (i + 1));
+            }
+        }
+        botonLigar.setEnabled(!indicesRef.isEmpty() && !cambiandoComponentes);
+    }
+
+    private void ligar() {
+        Comp c = actual();
+        int p = comboParam.getSelectedIndex(), r = comboRef.getSelectedIndex();
+        if (c == null || estado == null || cambiandoComponentes || p < 0 || r < 0) return;
+        double k, desplazamiento;
+        try {
+            k = Double.parseDouble(txtK.getText().trim().replace(',', '.'));
+            desplazamiento = Double.parseDouble(txtC.getText().trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            lblAjuste.setText("<html><div style='width:300px'>k y c deben ser números.</div></html>");
+            return;
+        }
+        String clave = clavesParam.get(p);
+        List<MotorEditor.Regla> nuevas = new ArrayList<>(reglas);
+        nuevas.add(new MotorEditor.Regla(seleccion, clave, indicesRef.get(r), k, desplazamiento));
+        enviarReglas(nuevas);
+    }
+
+    private void quitarRegla(MotorEditor.Regla r) {
+        List<MotorEditor.Regla> nuevas = new ArrayList<>(reglas);
+        nuevas.remove(r);
+        enviarReglas(nuevas);
+    }
+
+    // Las reglas al motor; responde con los valores de los ligados ya aplicados
+    private void enviarReglas(List<MotorEditor.Regla> nuevas) {
+        if (estado == null || cambiandoComponentes) return;
+        int g = generacion;
+        List<double[]> valores = valores();
+        botonLigar.setEnabled(false);
+        hilo.execute(() -> {
+            try {
+                MotorEditor.Estado e = motor.restringir(nuevas, valores);
+                SwingUtilities.invokeLater(() -> {
+                    if (g != generacion) return;
+                    for (int i = 0; i < comps.size(); i++) {
+                        System.arraycopy(e.componentes().get(i).valores(), 0, comps.get(i).v, 0, comps.get(i).v.length);
+                    }
+                    estado = e;
+                    reglas = new ArrayList<>(e.reglas());
+                    // Un parámetro ligado ya no se ajusta por sí solo
+                    for (MotorEditor.Regla r : reglas) comps.get(r.j()).libres.remove(r.clave());
+                    lblAjuste.setText(" ");
+                    mostrarComponente();
+                    mostrarCurvas(e.curvas());
+                });
+            } catch (IOException e) {
+                SwingUtilities.invokeLater(() -> {
+                    botonLigar.setEnabled(true);
+                    lblAjuste.setText("<html><div style='width:300px'>No se pudo ligar: " + e.getMessage() + "</div></html>");
+                });
+            }
+        });
     }
 
     private void habilitarAngulos() {
@@ -958,8 +1253,20 @@ public class EditorComponentes extends JPanel {
         void setUnidad(String texto) { unidad.setText(texto); }
 
         void setEnabled(boolean activo) {
-            slider.setEnabled(activo);
-            campo.setEnabled(activo);
+            slider.setEnabled(activo && !ligado);
+            campo.setEnabled(activo && !ligado);
+        }
+
+        private boolean ligado;
+
+        // Con una restricción (texto): el valor sigue a otra componente y no se toca ni se ajusta
+        void setLigado(String texto) {
+            ligado = texto != null;
+            slider.setEnabled(!ligado);
+            campo.setEnabled(!ligado);
+            libre.setEnabled(!ligado);
+            nombre.setEnabled(!ligado);
+            campo.setToolTipText(texto);
         }
 
         // Valor e intervalo del slider, sin avisar del cambio
