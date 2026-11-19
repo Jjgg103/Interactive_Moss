@@ -390,6 +390,13 @@ def test_editor_recalcula_ajusta_y_restaura(tmp_path):
         r, lineas = pedir("restaurar")
         assert sum(l.startswith("componente=") for l in lineas) == len(comps)
         assert float(r["chi2"]) == pytest.approx(chi2, rel=1e-6)
+        # Mod Simple: el ensanchamiento de la 2 ligado al de la 1 (campo 10 de cada componente: ens)
+        r, lineas = pedir("restringir 1:ens=0*1+0 " + " ".join(tokens))
+        ligadas = [l.split("=", 1)[1].split(";") for l in lineas if l.startswith("componente=")]
+        assert ligadas[1][10] == ligadas[0][10]
+        assert "regla=1;ens;0;1;0" in lineas
+        r, lineas = pedir("restringir - " + " ".join(tokens))
+        assert not any(l.startswith("regla=") for l in lineas)
     finally:
         p.stdin.write("salir\n")
         p.stdin.flush()
