@@ -86,6 +86,7 @@ if (-not (Test-Path (Join-Path $Venv ".listo"))) {
 # La tabla magnética y las huellas se escriben a mano: no las genera "listar"
 Copy-Item python\MagnetismoMateriales.txt "$Entrada\python\"
 Copy-Item python\HuellasMateriales.txt "$Entrada\python\"
+Copy-Item LICENSE, AVISOS_TERCEROS.md $Entrada
 
 & $VenvPy -m PyInstaller --noconfirm --clean --onedir `
     --name moss_engine `

@@ -68,6 +68,8 @@ cp python/Materiales.txt python/Isotopos.txt python/MaterialIsotopo.txt \
    python/DatosIsotopos.txt python/DebyeMateriales.txt python/MagnetismoMateriales.txt \
    python/HuellasMateriales.txt python/NuclearIsotopos.txt "$ENTRADA/python/"
 
+cp LICENSE AVISOS_TERCEROS.md "$ENTRADA/"
+
 echo "==> [2/3] Interfaz Java"
 javac --release 25 -encoding UTF-8 -d "$BUILD/clases" $(find src/main/java -name '*.java')
 jar --create --file "$ENTRADA/$NOMBRE.jar" \
